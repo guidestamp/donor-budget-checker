@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Donor Budget Checker</title>
+    <meta
+      name="description"
+      content="Find math errors, overhead issues, duplicates, and wording risks in an NGO grant budget right in your browser before sending it to a donor."
+    />
+    <meta name="referrer" content="no-referrer" />
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230F5C4D'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' fill='none' stroke='%23FFFFFF' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+    <script src="./vendor/xlsx.full.min.js" defer></script>
+    <script type="module" src="./js/app.js"></script>
+  </head>
+  <body>
+    <div class="page-shell">
+      <header class="site-header">
+        <div class="header-inner">
+          <p class="eyebrow" data-i18n="app.eyebrow"></p>
+          <h1 class="site-title" data-i18n="app.title"></h1>
+          <p class="site-subtitle" data-i18n="app.subtitle"></p>
+          <div class="privacy-note" role="note">
+            <svg
+              class="privacy-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="4" y="11" width="16" height="10" rx="2" />
+              <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+            </svg>
+            <span data-i18n="app.privacyBadge"></span>
+          </div>
+        </div>
+      </header>
+
+      <main class="main-content">
+        <!-- Step 1: Load budget -->
+        <section class="step-section" id="step-upload" aria-labelledby="heading-upload">
+          <div class="step-header">
+            <span class="step-num" data-i18n="steps.uploadNumber" aria-hidden="true"></span>
+            <div>
+              <h2 id="heading-upload" class="step-title" data-i18n="steps.uploadTitle"></h2>
+              <p class="step-subtitle" data-i18n="steps.uploadSubtitle"></p>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-describedby="dropzone-hint">
+              <input
+                type="file"
+                id="file-input"
+                class="file-input-hidden"
+                accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
+                aria-label="Upload budget file"
+              />
+              <svg
+                class="dropzone-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.75"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+                <path d="M12 18v-6" />
+                <path d="M9.5 14.5 12 12l2.5 2.5" />
+              </svg>
+              <span class="dropzone-title" data-i18n="upload.dropTitle"></span>
+              <span id="dropzone-hint" class="dropzone-hint" data-i18n="upload.dropHint"></span>
+              <span class="btn btn-primary btn-browse" data-i18n="upload.browseButton"></span>
+            </div>
+
+            <div class="upload-actions">
+              <button type="button" id="sample-btn" class="btn btn-secondary" data-i18n="upload.sampleButton"></button>
+              <button type="button" id="template-btn" class="btn btn-ghost" data-i18n="upload.templateButton"></button>
+            </div>
+
+            <div id="upload-error" class="alert-error" role="alert" hidden></div>
+
+            <div id="file-status" class="file-status" hidden>
+              <div class="file-status-main">
+                <svg
+                  class="status-icon"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+                  <polyline points="22 4 12 14.01 9 11.01" />
+                </svg>
+                <div class="file-status-text">
+                  <strong id="file-status-name"></strong>
+                  <span id="file-status-meta"></span>
+                </div>
+              </div>
+              <p id="sample-note" class="sample-note" data-i18n="upload.loadedSampleNote" hidden></p>
+            </div>
+          </div>
+        </section>
+
+        <!-- Step 2: Match columns -->
+        <section class="step-section" id="step-mapping" aria-labelledby="heading-mapping" hidden>
+          <div class="step-header">
+            <span class="step-num" data-i18n="steps.mappingNumber" aria-hidden="true"></span>
+            <div>
+              <h2 id="heading-mapping" class="step-title" data-i18n="steps.mappingTitle"></h2>
+              <p class="step-subtitle" data-i18n="steps.mappingSubtitle"></p>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="meta-controls">
+              <div class="field" id="sheet-field" hidden>
+                <label for="sheet-select" data-i18n="mapping.sheetLabel"></label>
+                <select id="sheet-select"></select>
+              </div>
+              <div class="field">
+                <label for="header-row-select" data-i18n="mapping.headerRowLabel"></label>
+                <select id="header-row-select"></select>
+              </div>
+            </div>
+
+            <div class="mapping-grid" id="mapping-grid"></div>
+            <div id="mapping-error" class="alert-error" role="alert" hidden></div>
+          </div>
+        </section>
+
+        <!-- Step 3: Enter donor rules -->
+        <section class="step-section" id="step-rules" aria-labelledby="heading-rules" hidden>
+          <div class="step-header">
+            <span class="step-num" data-i18n="steps.rulesNumber" aria-hidden="true"></span>
+            <div>
+              <h2 id="heading-rules" class="step-title" data-i18n="steps.rulesTitle"></h2>
+              <p class="step-subtitle" data-i18n="steps.rulesSubtitle"></p>
+            </div>
+          </div>
+
+          <div class="panel">
+            <form id="rules-form" class="rules-form" novalidate>
+              <div class="rules-grid">
+                <div class="field">
+                  <label for="currency-input" data-i18n="rules.currencyLabel"></label>
+                  <input
+                    id="currency-input"
+                    type="text"
+                    inputmode="text"
+                    maxlength="8"
+                    list="currency-options"
+                    autocomplete="off"
+                    value="USD"
+                  />
+                  <datalist id="currency-options">
+                    <option value="USD"></option>
+                    <option value="EUR"></option>
+                    <option value="GBP"></option>
+                    <option value="CHF"></option>
+                    <option value="QAR"></option>
+                    <option value="JOD"></option>
+                    <option value="EGP"></option>
+                    <option value="KES"></option>
+                  </datalist>
+                </div>
+
+                <div class="field">
+                  <label for="ceiling-input" data-i18n="rules.ceilingLabel"></label>
+                  <input
+                    id="ceiling-input"
+                    type="text"
+                    inputmode="decimal"
+                    autocomplete="off"
+                  />
+                </div>
+
+                <div class="field">
+                  <label for="overhead-input" data-i18n="rules.overheadLimitLabel"></label>
+                  <input
+                    id="overhead-input"
+                    type="text"
+                    inputmode="decimal"
+                    autocomplete="off"
+                  />
+                  <p class="field-hint" data-i18n="rules.overheadLimitHint"></p>
+                </div>
+              </div>
+
+              <div class="rules-submit">
+                <button type="submit" id="run-check-btn" class="btn btn-primary btn-run" data-i18n="rules.runButton"></button>
+              </div>
+            </form>
+          </div>
+        </section>
+
+        <!-- Step 4: Results -->
+        <section class="step-section" id="step-results" aria-labelledby="heading-results" hidden>
+          <div class="step-header">
+            <span class="step-num" data-i18n="steps.resultsNumber" aria-hidden="true"></span>
+            <div>
+              <h2 id="heading-results" class="step-title" data-i18n="steps.resultsTitle"></h2>
+              <p id="results-count-label" class="step-subtitle"></p>
+            </div>
+          </div>
+
+          <div class="snapshot-bar" aria-labelledby="snapshot-heading">
+            <h3 id="snapshot-heading" class="visually-hidden" data-i18n="results.summaryTitle"></h3>
+            <div class="snapshot-item">
+              <span class="snapshot-label" data-i18n="results.snapshot.recalcDirect"></span>
+              <span class="snapshot-value" id="snap-direct">—</span>
+            </div>
+            <div class="snapshot-item">
+              <span class="snapshot-label" data-i18n="results.snapshot.chargedOverhead"></span>
+              <span class="snapshot-value" id="snap-overhead">—</span>
+              <span class="snapshot-sub" id="snap-overhead-cap" hidden></span>
+            </div>
+            <div class="snapshot-item">
+              <span class="snapshot-label" data-i18n="results.snapshot.recalcBudget"></span>
+              <span class="snapshot-value" id="snap-total">—</span>
+            </div>
+            <div class="snapshot-item">
+              <span class="snapshot-label" data-i18n="results.snapshot.grantCeiling"></span>
+              <span class="snapshot-value" id="snap-ceiling">—</span>
+            </div>
+          </div>
+
+          <div class="disclaimer-banner" role="note">
+            <p id="disclaimer-text" data-i18n="results.disclaimer"></p>
+            <p id="tolerance-note" class="tolerance-note"></p>
+          </div>
+
+          <div id="zero-findings-banner" class="zero-banner" hidden>
+            <p data-i18n="results.noFindingsBanner"></p>
+          </div>
+
+          <div class="findings-group" id="group-fix">
+            <div class="group-heading-row">
+              <div>
+                <h3 class="group-title group-title-fix" data-i18n="results.groups.fixTitle"></h3>
+                <p class="group-subtitle" data-i18n="results.groups.fixSubtitle"></p>
+              </div>
+              <span class="count-badge count-fix" id="fix-count">0</span>
+            </div>
+            <ul class="findings-list" id="fix-list"></ul>
+            <p class="group-empty" id="fix-empty" data-i18n="results.noFindingsFix" hidden></p>
+          </div>
+
+          <div class="findings-group" id="group-agreement">
+            <div class="group-heading-row">
+              <div>
+                <h3 class="group-title group-title-agreement" data-i18n="results.groups.agreementTitle"></h3>
+                <p class="group-subtitle" data-i18n="results.groups.agreementSubtitle"></p>
+              </div>
+              <span class="count-badge count-agreement" id="agreement-count">0</span>
+            </div>
+            <ul class="findings-list" id="agreement-list"></ul>
+            <p class="group-empty" id="agreement-empty" data-i18n="results.noFindingsAgreement" hidden></p>
+          </div>
+
+          <div class="results-actions">
+            <button type="button" id="download-findings-btn" class="btn btn-primary btn-download">
+              <svg
+                class="btn-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              <span data-i18n="results.downloadButton"></span>
+            </button>
+            <p class="recheck-hint" data-i18n="results.recheckHint"></p>
+          </div>
+
+          <div class="starter-pack-cta">
+            <a
+              id="starter-pack-link"
+              class="btn btn-starter-pack"
+              href="https://moalsarafandi.gumroad.com/l/ngo-finance"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-i18n="results.starterPackButton"
+            ></a>
+          </div>
+        </section>
+      </main>
+
+      <footer class="site-footer">
+        <p data-i18n="app.footerNote"></p>
+      </footer>
+    </div>
+  </body>
+</html>
