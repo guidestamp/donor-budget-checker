@@ -423,7 +423,7 @@ export function parsePercentCharged(value, numberFormat = 'auto') {
   return num > 1 ? num / 100 : num;
 }
 
-export function parseRulePercent(value, numberFormat = 'auto') {
+export function parseRulePercent(value) {
   if (value === null || value === undefined || String(value).trim() === '') {
     return { empty: true, valid: true, value: null };
   }
@@ -434,19 +434,86 @@ export function parseRulePercent(value, numberFormat = 'auto') {
   if (str === '') {
     return { empty: false, valid: false, value: null };
   }
-  const num = parseNumber(str, numberFormat);
+  const num = parseNumber(str, 'auto');
   if (num === null || !Number.isFinite(num) || num < 0 || num > 100) {
     return { empty: false, valid: false, value: null };
   }
   return { empty: false, valid: true, value: num };
 }
 
-export function parseRuleAmount(value, numberFormat = 'auto') {
+export function parseRuleAmount(value) {
   if (value === null || value === undefined || String(value).trim() === '') {
     return { empty: true, valid: true, value: null };
   }
-  const num = parseNumber(value, numberFormat);
-  if (num === null || !Number.isFinite(num) || num <= 0) {
+
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || value <= 0) {
+      return { empty: false, valid: false, value: null };
+    }
+    return { empty: false, valid: true, value };
+  }
+
+  if (typeof value === 'boolean') {
+    return { empty: false, valid: false, value: null };
+  }
+
+  const trimmed = String(value).trim();
+  if (trimmed === '' || trimmed.includes('%') || trimmed.includes('(') || trimmed.includes(')') || trimmed.includes('-')) {
+    return { empty: false, valid: false, value: null };
+  }
+
+  let str = trimmed
+    .replace(/\u00A0/g, ' ')
+    .replace(/[$€£¥₹₱₦]/g, '')
+    .replace(/\b[A-Za-z]{3}\b/g, '')
+    .replace(/\s+/g, '');
+
+  if (str.startsWith('+')) {
+    str = str.slice(1);
+  }
+
+  if (str === '' || !/^[0-9.,]+$/.test(str)) {
+    return { empty: false, valid: false, value: null };
+  }
+
+  const hasDot = str.includes('.');
+  const hasComma = str.includes(',');
+  let normalized = str;
+
+  if (hasDot && hasComma) {
+    if (str.lastIndexOf(',') > str.lastIndexOf('.')) {
+      if (!/^\d{1,3}(\.\d{3})+,\d+$/.test(str)) {
+        return { empty: false, valid: false, value: null };
+      }
+      normalized = str.replace(/\./g, '').replace(',', '.');
+    } else {
+      if (!/^\d{1,3}(,\d{3})+\.\d+$/.test(str)) {
+        return { empty: false, valid: false, value: null };
+      }
+      normalized = str.replace(/,/g, '');
+    }
+  } else if (hasComma) {
+    if (/^[1-9]\d{0,2}(,\d{3})+$/.test(str)) {
+      normalized = str.replace(/,/g, '');
+    } else if (/^\d+,\d{1,2}$/.test(str)) {
+      normalized = str.replace(',', '.');
+    } else {
+      return { empty: false, valid: false, value: null };
+    }
+  } else if (hasDot) {
+    if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(str)) {
+      normalized = str.replace(/\./g, '');
+    } else if (/^\d+\.\d+$/.test(str)) {
+      normalized = str;
+    } else {
+      return { empty: false, valid: false, value: null };
+    }
+  } else if (!/^\d+$/.test(str)) {
+    return { empty: false, valid: false, value: null };
+  }
+
+  const num = Number(normalized);
+  if (!Number.isFinite(num) || num <= 0) {
     return { empty: false, valid: false, value: null };
   }
   return { empty: false, valid: true, value: num };

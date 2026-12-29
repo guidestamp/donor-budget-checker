@@ -727,4 +727,175 @@ describe('Donor Budget Checker', () => {
       assert.doesNotMatch(content, /fonts\.gstatic\.com/i);
     }
   });
+
+  // === New Tests L–R ===
+  it('Test L: Description and Amount only (Rent 1000, Utilities 1000, Total 2000) gives 0 findings and direct costs 2,000', () => {
+    const rows = [
+      ['Description', 'Amount'],
+      ['Rent', 1000],
+      ['Utilities', 1000],
+      ['Total', 2000],
+    ];
+    const result = runFromMatrix(rows, {
+      currency: 'USD',
+      grantCeiling: 50000,
+      overheadLimitPct: '',
+    });
+    assert.equal(result.findings.length, 0);
+    assert.equal(result.summary.recalcDirect, 2000);
+    assert.equal(result.summary.lineCount, 2);
+  });
+
+  it('Test M: Code, Description, Total (A1 Rent 5000, A2 Vehicle 5000, A3 Fuel 2000, Grand total 12000) gives 0 findings and direct costs 12,000', () => {
+    const rows = [
+      ['Code', 'Description', 'Total'],
+      ['A1', 'Rent', 5000],
+      ['A2', 'Vehicle', 5000],
+      ['A3', 'Fuel', 2000],
+      ['', 'Grand total', 12000],
+    ];
+    const result = runFromMatrix(rows, {
+      currency: 'USD',
+      grantCeiling: 50000,
+      overheadLimitPct: '',
+    });
+    assert.equal(result.findings.length, 0);
+    assert.equal(result.summary.recalcDirect, 12000);
+    assert.equal(result.summary.lineCount, 3);
+  });
+
+  it('Test N: Description and Amount only (Fuel 300, Water 700, Rent 1000, Total 2000) gives 0 findings and direct costs 2,000', () => {
+    const rows = [
+      ['Description', 'Amount'],
+      ['Fuel', 300],
+      ['Water', 700],
+      ['Rent', 1000],
+      ['Total', 2000],
+    ];
+    const result = runFromMatrix(rows, {
+      currency: 'USD',
+      grantCeiling: 50000,
+      overheadLimitPct: '',
+    });
+    assert.equal(result.findings.length, 0);
+    assert.equal(result.summary.recalcDirect, 2000);
+    assert.equal(result.summary.lineCount, 3);
+  });
+
+  it('Test O: Multiple bare "Total" rows treat earlier ones as subtotals (and last as grand total if no "Grand total" row)', () => {
+    const rows = [
+      ['code', 'category', 'description', 'type', 'unit', 'quantity', 'months', 'unit cost', 'total'],
+      ['1.1', 'Staff', 'Project manager', 'direct', 'person', 1, 12, 2000, 24000],
+      ['1.2', 'Staff', 'Accountant', 'direct', 'person', 1, 12, 1000, 12000],
+      ['', '', 'Total', '', '', '', '', '', 37000],
+      ['2.1', 'Activities', 'Workshops', 'direct', 'event', 4, 1, 1000, 4000],
+      ['', '', 'Total', '', '', '', '', '', 4000],
+      ['3.1', 'Overhead', 'Overhead', 'overhead', '', '', '', '', 4000],
+      ['', '', 'GRAND TOTAL', '', '', '', '', '', 44000],
+    ];
+    const result = runFromMatrix(rows, BASE_CONFIG);
+    assert.equal(result.summary.recalcDirect, 40000);
+    assert.equal(result.findings.length, 1);
+    assert.equal(result.findings[0].check, 'subtotal');
+    assert.equal(result.findings[0].group, 'fix');
+    assert.equal(result.findings[0].amount, 1000);
+    assert.equal(result.findings[0].expectedSum, 36000);
+    assert.match(result.findings[0].summary, /1,000/);
+    assert.match(result.findings[0].summary, /36,000/);
+
+    // Subtest: No "Grand total" row — last bare "Total" becomes the grand total.
+    const noGrandRows = [
+      ['code', 'category', 'description', 'type', 'unit', 'quantity', 'months', 'unit cost', 'total'],
+      ['1.1', 'Staff', 'Project manager', 'direct', 'person', 1, 12, 2000, 24000],
+      ['1.2', 'Staff', 'Accountant', 'direct', 'person', 1, 12, 1000, 12000],
+      ['', '', 'Total', '', '', '', '', '', 37000],
+      ['2.1', 'Activities', 'Workshops', 'direct', 'event', 4, 1, 1000, 4000],
+      ['3.1', 'Overhead', 'Overhead', 'overhead', '', '', '', '', 4000],
+      ['', '', 'Total', '', '', '', '', '', 44000],
+    ];
+    const noGrandResult = runFromMatrix(noGrandRows, BASE_CONFIG);
+    assert.equal(noGrandResult.summary.statedGrandTotal, 44000);
+    assert.equal(noGrandResult.summary.recalcDirect, 40000);
+    assert.equal(noGrandResult.findings.length, 1);
+    assert.equal(noGrandResult.findings[0].check, 'subtotal');
+    assert.equal(noGrandResult.findings[0].amount, 1000);
+    assert.equal(noGrandResult.findings[0].expectedSum, 36000);
+  });
+
+  it('Test P: Unlabeled section rows above lines checked against lines under them (Staff costs 36500 -> 500 over 36,000)', () => {
+    const rows = [
+      ['code', 'category', 'description', 'type', 'unit', 'quantity', 'months', 'unit cost', 'total'],
+      ['', 'Staff', 'Staff costs', '', '', '', '', '', 36500],
+      ['1.1', 'Staff', 'Project manager', 'direct', 'person', 1, 12, 2000, 24000],
+      ['1.2', 'Staff', 'Accountant', 'direct', 'person', 1, 12, 1000, 12000],
+      ['', 'Activities', 'Activity costs', '', '', '', '', '', 4000],
+      ['2.1', 'Activities', 'Workshops', 'direct', 'event', 4, 1, 1000, 4000],
+      ['3.1', 'Overhead', 'Overhead', 'overhead', '', '', '', '', 4000],
+      ['', '', 'GRAND TOTAL', '', '', '', '', '', 44000],
+    ];
+    const result = runFromMatrix(rows, BASE_CONFIG);
+    assert.equal(result.summary.recalcDirect, 40000);
+    assert.equal(result.findings.length, 1);
+    assert.equal(result.findings[0].check, 'subtotal');
+    assert.equal(result.findings[0].group, 'fix');
+    assert.equal(result.findings[0].amount, 500);
+    assert.equal(result.findings[0].expectedSum, 36000);
+    assert.match(result.findings[0].summary, /Staff costs/);
+    assert.match(result.findings[0].summary, /500/);
+    assert.match(result.findings[0].summary, /36,000/);
+
+    // Subtest Step 1c: With no grand total, adjacent rows without qty & unit cost stay lines.
+    const noGrandNoQty = [
+      ['Description', 'Amount'],
+      ['Rent', 1000],
+      ['Utilities', 1000],
+    ];
+    const step1cRes = runFromMatrix(noGrandNoQty, {
+      currency: 'USD',
+      grantCeiling: 50000,
+      overheadLimitPct: '',
+    });
+    assert.equal(step1cRes.summary.recalcDirect, 2000);
+    assert.equal(step1cRes.summary.lineCount, 2);
+    assert.equal(step1cRes.findings.length, 0);
+  });
+
+  it('Test Q: "total budget" inside a description is not treated as a grand total (Audit 1% of total budget)', () => {
+    const rows = [
+      ['category', 'description', 'type', 'unit', 'quantity', 'months', 'unit cost', 'total'],
+      ['Staff', 'Project manager', 'direct', 'person', 1, 12, 2000, 24000],
+      ['Staff', 'Accountant', 'direct', 'person', 1, 12, 1000, 12000],
+      ['Activities', 'Workshops', 'direct', 'event', 4, 1, 1000, 4000],
+      ['Audit', 'Audit (1% of total budget)', 'direct', 'service', 1, 1, 400, 400],
+      ['Overhead', 'Overhead', 'overhead', '', '', '', '', 4000],
+      ['', 'GRAND TOTAL', '', '', '', '', '', 44400],
+    ];
+    const result = runFromMatrix(rows, BASE_CONFIG);
+    assert.equal(result.findings.length, 0);
+    assert.equal(result.summary.recalcDirect, 40400);
+    assert.equal(result.summary.statedGrandTotal, 44400);
+  });
+
+  it('Test R: Semicolon CSV with ceiling typed as 50000, 50,000, 50.000, and USD 50,000 parses independently of file format', () => {
+    const csv = [
+      'code;category;description;type;unit;quantity;months;unit cost;total',
+      '1.1;Staff;Project manager;direct;person;1;12;1500,50;18006',
+      ';;GRAND TOTAL;;;;;;18006',
+    ].join('\n');
+
+    const parsed = parseSpreadsheetInput({ name: 'euro.csv', text: csv }, XLSX);
+    const sheet = parsed.sheets[0];
+
+    for (const ceiling of ['50000', '50,000', '50.000', 'USD 50,000']) {
+      const result = runFromMatrix(
+        sheet.matrix,
+        { currency: 'USD', grantCeiling: ceiling, overheadLimitPct: '' },
+        { csvDelimiter: sheet.csvDelimiter }
+      );
+      assert.equal(result.findings.length, 0, `Expected 0 findings for ceiling "${ceiling}"`);
+      assert.equal(result.configErrors.length, 0, `Expected 0 configErrors for ceiling "${ceiling}"`);
+      assert.equal(result.summary.grantCeiling, 50000, `Expected ceiling 50000 for "${ceiling}"`);
+      assert.equal(result.summary.recalcDirect, 18006);
+    }
+  });
 });

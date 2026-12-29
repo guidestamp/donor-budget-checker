@@ -452,8 +452,8 @@ function executeChecks({ scrollToResults = true } = {}) {
   clearMappingError();
 
   const fmt = state.numberFormat || 'auto';
-  const ceilingCheck = parseRuleAmount(el.ceilingInput.value, fmt);
-  const overheadCheck = parseRulePercent(el.overheadInput.value, fmt);
+  const ceilingCheck = parseRuleAmount(el.ceilingInput.value);
+  const overheadCheck = parseRulePercent(el.overheadInput.value);
 
   const ruleErrors = [];
   if (!ceilingCheck.valid) {
