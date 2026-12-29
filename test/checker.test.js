@@ -10,6 +10,7 @@ import {
   buildBlankTemplateWorkbook,
   buildFindingsWorkbook,
 } from '../docs/js/exporter.js';
+import { ar } from '../docs/js/i18n/ar.js';
 import { en, STARTER_PACK_URL } from '../docs/js/i18n/en.js';
 import {
   detectCsvDelimiter,
@@ -1052,5 +1053,188 @@ describe('Donor Budget Checker', () => {
       noGrandResult.notices.some((n) => n.type === 'no_grand_total'),
       `Expected no_grand_total notice, got ${JSON.stringify(noGrandResult.notices)}`
     );
+  });
+
+  // === Arabic i18n (ar.js) ===
+  it('ar.js has every key and placeholder token from en.js, uses RTL/ar, and keeps Western digits', () => {
+    assert.equal(ar.dir, 'rtl');
+    assert.equal(ar.lang, 'ar');
+
+    function extractTokens(str) {
+      return [...str.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+    }
+
+    function compareNodes(enNode, arNode, keyPath) {
+      if (typeof enNode === 'string') {
+        assert.equal(typeof arNode, 'string', `Expected string at ${keyPath}`);
+        assert.ok(arNode.trim().length > 0, `Empty Arabic string at ${keyPath}`);
+        assert.doesNotMatch(
+          arNode,
+          /[٠-٩٪]/,
+          `Found Eastern Arabic-Indic digit or percent sign at ${keyPath}: "${arNode}"`
+        );
+        assert.deepEqual(
+          extractTokens(arNode),
+          extractTokens(enNode),
+          `Placeholder mismatch at ${keyPath}: ar="${arNode}" vs en="${enNode}"`
+        );
+        return;
+      }
+
+      if (Array.isArray(enNode)) {
+        assert.ok(Array.isArray(arNode), `Expected array at ${keyPath}`);
+        assert.equal(arNode.length, enNode.length, `Array length mismatch at ${keyPath}`);
+        for (let i = 0; i < enNode.length; i += 1) {
+          compareNodes(enNode[i], arNode[i], `${keyPath}[${i}]`);
+        }
+        return;
+      }
+
+      assert.ok(
+        enNode && typeof enNode === 'object' && arNode && typeof arNode === 'object',
+        `Expected object at ${keyPath}`
+      );
+      const enKeys = Object.keys(enNode).sort();
+      const arKeys = Object.keys(arNode).sort();
+      assert.deepEqual(arKeys, enKeys, `Key mismatch at ${keyPath}`);
+      for (const key of enKeys) {
+        compareNodes(enNode[key], arNode[key], `${keyPath}.${key}`);
+      }
+    }
+
+    compareNodes(en, ar, 'i18n');
+
+    // Keep exact English column header names in the blank template instructions table.
+    for (let i = 1; i < en.export.templateInstructions.length; i += 1) {
+      assert.equal(
+        ar.export.templateInstructions[i][0],
+        en.export.templateInstructions[i][0],
+        `Template header column mismatch at row ${i}`
+      );
+    }
+
+    // Check key Arabic NGO finance terms and neutral disclaimer wording (avoid compliant/eligible/approved equivalents).
+    const allArabicStrings = collectStrings(ar);
+    for (const str of allArabicStrings) {
+      assert.doesNotMatch(
+        str,
+        /(ممتثل|ممتثلة|مؤهل|مؤهلة|معتمد|معتمدة|موافق عليه|موافق عليها)/,
+        `Avoid compliance/eligibility/approval wording in ar.js: "${str}"`
+      );
+    }
+    assert.ok(ar.app.title.includes('موازنة'), 'Expected "موازنة" in Arabic title');
+  });
+
+  it('finds the exact same 8 findings in Arabic on the sample CSV dataset with Western digits', () => {
+    const parsed = parseSpreadsheetInput({ name: SAMPLE_FILENAME, text: SAMPLE_CSV }, XLSX);
+    const matrix = parsed.sheets[parsed.defaultSheetIndex].matrix;
+    const enResult = runFromMatrix(matrix, SAMPLE_CONFIG, { strings: en });
+    const arResult = runFromMatrix(matrix, SAMPLE_CONFIG, { strings: ar });
+
+    assert.deepEqual(arResult.summary, enResult.summary);
+    assert.equal(arResult.findings.length, 8);
+    assert.equal(arResult.fixFindings.length, 4);
+    assert.equal(arResult.agreementFindings.length, 4);
+
+    const pickStructural = (f) => ({
+      id: f.id,
+      check: f.check,
+      group: f.group,
+      excelRow: f.excelRow,
+      code: f.code,
+      amount: f.amount,
+      expected: f.expected,
+      stated: f.stated,
+      diff: f.diff,
+      expectedSum: f.expectedSum,
+      sumStatedLines: f.sumStatedLines,
+      statedGrandTotal: f.statedGrandTotal,
+      allowedOverhead: f.allowedOverhead,
+      chargedOverhead: f.chargedOverhead,
+      looksLikeWholeBudget: f.looksLikeWholeBudget,
+      recalcBudget: f.recalcBudget,
+      ceiling: f.ceiling,
+      lines: f.lines,
+      matchedTerm: f.matchedTerm,
+    });
+
+    assert.deepEqual(
+      arResult.findings.map(pickStructural),
+      enResult.findings.map(pickStructural)
+    );
+
+    const [f1, f2, f3, f4] = arResult.fixFindings;
+    const [a1, a2, a3, a4] = arResult.agreementFindings;
+
+    assert.match(f1.summary, /2\.2/);
+    assert.match(f1.summary, /500/);
+    assert.match(f1.summary, /3,000/);
+    assert.match(f1.summary, /3,500/);
+    assert.match(f2.summary, /100/);
+    assert.match(f2.summary, /111,111/);
+    assert.match(f3.summary, /1,161/);
+    assert.match(f3.summary, /9,950/);
+    assert.match(f3.summary, /كامل الموازنة/);
+    assert.match(f4.summary, /110,611/);
+    assert.match(f4.summary, /611/);
+    assert.match(f4.summary, /110,000/);
+    assert.match(a1.summary, /3\.1/);
+    assert.match(a1.summary, /3\.3/);
+    assert.match(a2.summary, /3\.2/);
+    assert.match(a3.summary, /4\.1/);
+    assert.match(a4.summary, /4\.2/);
+
+    for (const item of arResult.findings) {
+      for (const field of ['title', 'rowLabel', 'rowBadge', 'summary', 'action']) {
+        assert.match(item[field], /[\u0600-\u06FF]/, `Expected Arabic text in ${item.check}.${field}`);
+        assert.doesNotMatch(
+          item[field],
+          /[٠-٩٪]/,
+          `Unexpected Eastern Arabic digits in ${item.check}.${field}: "${item[field]}"`
+        );
+      }
+    }
+
+    // Exported Excel workbooks localize sheet names and text in Arabic.
+    const templateWb = buildBlankTemplateWorkbook(XLSX, ar);
+    const templateBytes = XLSX.write(templateWb, { type: 'array', bookType: 'xlsx' });
+    const rereadTemplate = XLSX.read(templateBytes, { type: 'array' });
+    assert.deepEqual(rereadTemplate.SheetNames, [
+      ar.export.templateBudgetSheet,
+      ar.export.templateInstructionsSheet,
+    ]);
+
+    const findingsWb = buildFindingsWorkbook(XLSX, arResult, ar);
+    const findingsBytes = XLSX.write(findingsWb, { type: 'array', bookType: 'xlsx' });
+    const rereadFindings = XLSX.read(findingsBytes, { type: 'array' });
+    assert.deepEqual(rereadFindings.SheetNames, [
+      ar.export.findingsSheet,
+      ar.export.summarySheet,
+    ]);
+    const findingRows = XLSX.utils.sheet_to_json(
+      rereadFindings.Sheets[ar.export.findingsSheet],
+      { header: 1 }
+    );
+    assert.equal(findingRows.length, 11);
+    assert.equal(findingRows[10][0], ar.results.disclaimer);
+  });
+
+  it('keeps English as default, provides a language switch with persistence, and preserves CSP', () => {
+    const html = fs.readFileSync(path.join(__dirname, '../docs/index.html'), 'utf8');
+    const appJs = fs.readFileSync(path.join(__dirname, '../docs/js/app.js'), 'utf8');
+    const css = fs.readFileSync(path.join(__dirname, '../docs/styles.css'), 'utf8');
+
+    assert.match(html, /<html lang="en" dir="ltr">/);
+    assert.match(html, /data-lang="en"/);
+    assert.match(html, /data-lang="ar"/);
+    // Respect strict CSP script-src 'self' (no inline executable scripts).
+    assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/i);
+
+    assert.match(appJs, /localStorage\.getItem/);
+    assert.match(appJs, /localStorage\.setItem/);
+    assert.match(appJs, /:\s*'en'/);
+
+    assert.match(css, /:root\[dir='rtl'\]/);
+    assert.doesNotMatch(css, /fonts\.googleapis\.com/i);
   });
 });

@@ -18,7 +18,31 @@
     <div class="page-shell">
       <header class="site-header">
         <div class="header-inner">
-          <p class="eyebrow" data-i18n="app.eyebrow"></p>
+          <div class="header-top">
+            <p class="eyebrow" data-i18n="app.eyebrow"></p>
+            <div class="lang-switch" role="group" aria-label="Language / اللغة">
+              <button
+                type="button"
+                class="lang-btn is-active"
+                data-lang="en"
+                lang="en"
+                dir="ltr"
+                aria-pressed="true"
+              >
+                English
+              </button>
+              <button
+                type="button"
+                class="lang-btn"
+                data-lang="ar"
+                lang="ar"
+                dir="rtl"
+                aria-pressed="false"
+              >
+                العربية
+              </button>
+            </div>
+          </div>
           <h1 class="site-title" data-i18n="app.title"></h1>
           <p class="site-subtitle" data-i18n="app.subtitle"></p>
           <div class="privacy-note" role="note">
@@ -167,6 +191,7 @@
                     id="currency-input"
                     type="text"
                     inputmode="text"
+                    dir="ltr"
                     maxlength="8"
                     list="currency-options"
                     autocomplete="off"
@@ -190,6 +215,7 @@
                     id="ceiling-input"
                     type="text"
                     inputmode="decimal"
+                    dir="auto"
                     autocomplete="off"
                   />
                 </div>
@@ -200,6 +226,7 @@
                     id="overhead-input"
                     type="text"
                     inputmode="text"
+                    dir="auto"
                     autocomplete="off"
                   />
                   <p class="field-hint" data-i18n="rules.overheadLimitHint"></p>

@@ -4,6 +4,7 @@ import {
   buildFindingsWorkbook,
   downloadWorkbook,
 } from './exporter.js';
+import { ar } from './i18n/ar.js';
 import { en, STARTER_PACK_URL, t } from './i18n/en.js';
 import {
   columnIndexToLetter,
@@ -19,7 +20,28 @@ import {
 } from './parser.js';
 import { SAMPLE_CONFIG, SAMPLE_CSV, SAMPLE_FILENAME } from './sampleData.js';
 
-const strings = en;
+const LOCALES = { en, ar };
+const LANG_STORAGE_KEY = 'donor-budget-checker.lang';
+
+function readSavedLang() {
+  try {
+    const saved = window.localStorage.getItem(LANG_STORAGE_KEY);
+    return saved && Object.hasOwn(LOCALES, saved) ? saved : 'en';
+  } catch {
+    return 'en';
+  }
+}
+
+function saveLang(lang) {
+  try {
+    window.localStorage.setItem(LANG_STORAGE_KEY, lang);
+  } catch {
+    // Ignore storage errors (e.g., restricted or private browsing contexts).
+  }
+}
+
+let currentLang = readSavedLang();
+let strings = LOCALES[currentLang];
 
 const state = {
   filename: '',
@@ -31,9 +53,13 @@ const state = {
   numberFormat: 'dot-decimal',
   numberFormatAmbiguous: false,
   lastResult: null,
+  uploadErrorKey: null,
+  mappingErrorKey: null,
+  rulesErrorKeys: [],
 };
 
 const el = {
+  langButtons: Array.from(document.querySelectorAll('.lang-btn')),
   dropzone: document.getElementById('dropzone'),
   fileInput: document.getElementById('file-input'),
   sampleBtn: document.getElementById('sample-btn'),
@@ -96,11 +122,19 @@ function hydrateText() {
     node.textContent = t(strings, key);
   }
 
+  el.fileInput.setAttribute('aria-label', strings.upload.dropTitle);
   el.currencyInput.placeholder = strings.rules.currencyPlaceholder;
   el.ceilingInput.placeholder = strings.rules.ceilingPlaceholder;
   el.overheadInput.placeholder = strings.rules.overheadLimitPlaceholder;
   el.starterPackLink.href = STARTER_PACK_URL;
 
+  for (const btn of el.langButtons) {
+    const active = btn.dataset.lang === currentLang;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  }
+
+  const prevNumberFormat = state.numberFormat;
   el.numberFormatSelect.replaceChildren();
   const promptOpt = document.createElement('option');
   promptOpt.value = '';
@@ -112,6 +146,7 @@ function hydrateText() {
   commaOpt.value = 'comma-decimal';
   commaOpt.textContent = strings.mapping.numberFormatComma;
   el.numberFormatSelect.append(promptOpt, dotOpt, commaOpt);
+  el.numberFormatSelect.value = prevNumberFormat || '';
 }
 
 function getActiveSheet() {
@@ -131,32 +166,39 @@ function clearResults() {
   el.stepResults.hidden = true;
 }
 
-function showUploadError(message) {
-  el.uploadError.textContent = message;
+function showUploadError(key) {
+  state.uploadErrorKey = key;
+  el.uploadError.textContent = t(strings, key);
   el.uploadError.hidden = false;
 }
 
 function clearUploadError() {
+  state.uploadErrorKey = null;
   el.uploadError.textContent = '';
   el.uploadError.hidden = true;
 }
 
-function showMappingError(message) {
-  el.mappingError.textContent = message;
+function showMappingError(key) {
+  state.mappingErrorKey = key;
+  el.mappingError.textContent = t(strings, key);
   el.mappingError.hidden = false;
 }
 
 function clearMappingError() {
+  state.mappingErrorKey = null;
   el.mappingError.textContent = '';
   el.mappingError.hidden = true;
 }
 
-function showRulesError(messages) {
-  el.rulesError.textContent = Array.isArray(messages) ? messages.join(' ') : messages;
+function showRulesError(keys) {
+  const list = Array.isArray(keys) ? keys : [keys];
+  state.rulesErrorKeys = list;
+  el.rulesError.textContent = list.map((key) => t(strings, key)).join(' ');
   el.rulesError.hidden = false;
 }
 
 function clearRulesError() {
+  state.rulesErrorKeys = [];
   el.rulesError.textContent = '';
   el.rulesError.hidden = true;
 }
@@ -211,7 +253,7 @@ function renderHeaderRowSelector() {
   }
 }
 
-function updateNumberFormatPrompt() {
+function updateNumberFormatPrompt({ preserveSelection = false } = {}) {
   const info = detectNumberFormat(getActiveMatrix(), state.headerRowIndex, state.mapping, {
     csvDelimiter: getActiveCsvDelimiter(),
   });
@@ -226,8 +268,12 @@ function updateNumberFormatPrompt() {
       dotVal: dotVal !== null ? formatAmount(dotVal) : info.example,
       commaVal: commaVal !== null ? formatAmount(commaVal) : info.example,
     });
-    state.numberFormat = '';
-    el.numberFormatSelect.value = '';
+    if (!preserveSelection) {
+      state.numberFormat = '';
+      el.numberFormatSelect.value = '';
+    } else {
+      el.numberFormatSelect.value = state.numberFormat || '';
+    }
     el.numberFormatBox.hidden = false;
   } else {
     state.numberFormat = info.format;
@@ -392,7 +438,7 @@ function renderResults(result) {
   }
 
   el.toleranceNote.textContent = t(strings, 'results.toleranceNote', {
-    currency: currency || 'unit',
+    currency: currency || (strings.lang === 'ar' ? 'وحدة' : 'unit'),
   });
 
   if (notices.length > 0) {
@@ -437,14 +483,14 @@ function executeChecks({ scrollToResults = true } = {}) {
 
   if (!hasTotal && !hasMath) {
     clearResults();
-    showMappingError(strings.mapping.validationNeedTotalOrMath);
+    showMappingError('mapping.validationNeedTotalOrMath');
     el.stepMapping.scrollIntoView({ behavior: 'smooth', block: 'start' });
     return;
   }
 
   if (!el.numberFormatBox.hidden && !state.numberFormat) {
     clearResults();
-    showMappingError(strings.mapping.validationNeedNumberFormat);
+    showMappingError('mapping.validationNeedNumberFormat');
     el.stepMapping.scrollIntoView({ behavior: 'smooth', block: 'start' });
     return;
   }
@@ -455,17 +501,17 @@ function executeChecks({ scrollToResults = true } = {}) {
   const ceilingCheck = parseRuleAmount(el.ceilingInput.value);
   const overheadCheck = parseRulePercent(el.overheadInput.value);
 
-  const ruleErrors = [];
+  const ruleErrorKeys = [];
   if (!ceilingCheck.valid) {
-    ruleErrors.push(strings.rules.errors.invalidCeiling);
+    ruleErrorKeys.push('rules.errors.invalidCeiling');
   }
   if (!overheadCheck.valid) {
-    ruleErrors.push(strings.rules.errors.invalidOverheadLimit);
+    ruleErrorKeys.push('rules.errors.invalidOverheadLimit');
   }
 
-  if (ruleErrors.length > 0) {
+  if (ruleErrorKeys.length > 0) {
     clearResults();
-    showRulesError(ruleErrors);
+    showRulesError(ruleErrorKeys);
     el.stepRules.scrollIntoView({ behavior: 'smooth', block: 'start' });
     return;
   }
@@ -490,14 +536,20 @@ function executeChecks({ scrollToResults = true } = {}) {
 
   if (result.configErrors && result.configErrors.length > 0) {
     clearResults();
-    showRulesError(result.configErrors.map((err) => err.message));
+    showRulesError(
+      result.configErrors.map((err) =>
+        err.field === 'grantCeiling'
+          ? 'rules.errors.invalidCeiling'
+          : 'rules.errors.invalidOverheadLimit'
+      )
+    );
     el.stepRules.scrollIntoView({ behavior: 'smooth', block: 'start' });
     return;
   }
 
   if (result.mappingError) {
     clearResults();
-    showMappingError(result.mappingError);
+    showMappingError('mapping.validationNoLinesRead');
     el.mappingError.scrollIntoView({ behavior: 'smooth', block: 'center' });
     return;
   }
@@ -515,7 +567,7 @@ function activateLoadedSheets({ filename, sheets, defaultSheetIndex, isSample })
     (s) => Array.isArray(s.matrix) && s.matrix.some((r) => r.some((c) => String(c ?? '').trim() !== ''))
   );
   if (nonEmptySheets.length === 0) {
-    showUploadError(strings.upload.errors.emptyFile);
+    showUploadError('upload.errors.emptyFile');
     return;
   }
 
@@ -553,7 +605,7 @@ async function handleFile(file) {
 
   const check = validateFile({ name: file.name, size: file.size });
   if (!check.ok) {
-    showUploadError(t(strings, check.errorKey));
+    showUploadError(check.errorKey);
     return;
   }
 
@@ -576,7 +628,7 @@ async function handleFile(file) {
     });
     el.stepMapping.scrollIntoView({ behavior: 'smooth', block: 'start' });
   } catch {
-    showUploadError(strings.upload.errors.parseFailed);
+    showUploadError('upload.errors.parseFailed');
   }
 }
 
@@ -601,7 +653,48 @@ function loadSampleBudget() {
   executeChecks({ scrollToResults: true });
 }
 
+function refreshDynamicUiForLanguage() {
+  if (state.uploadErrorKey) {
+    el.uploadError.textContent = t(strings, state.uploadErrorKey);
+  }
+  if (state.mappingErrorKey) {
+    el.mappingError.textContent = t(strings, state.mappingErrorKey);
+  }
+  if (state.rulesErrorKeys.length > 0) {
+    el.rulesError.textContent = state.rulesErrorKeys.map((key) => t(strings, key)).join(' ');
+  }
+
+  if (state.sheets.length > 0) {
+    updateFileStatus();
+    renderHeaderRowSelector();
+    renderMappingControls();
+    updateNumberFormatPrompt({ preserveSelection: true });
+  }
+
+  if (state.lastResult) {
+    executeChecks({ scrollToResults: false });
+  }
+}
+
+function setLanguage(lang) {
+  const nextLang = Object.hasOwn(LOCALES, lang) ? lang : 'en';
+  if (nextLang === currentLang) {
+    return;
+  }
+  currentLang = nextLang;
+  strings = LOCALES[currentLang];
+  saveLang(currentLang);
+  hydrateText();
+  refreshDynamicUiForLanguage();
+}
+
 function bindEvents() {
+  for (const btn of el.langButtons) {
+    btn.addEventListener('click', () => {
+      setLanguage(btn.dataset.lang);
+    });
+  }
+
   el.dropzone.addEventListener('click', (event) => {
     if (event.target !== el.fileInput) {
       el.fileInput.click();
@@ -648,7 +741,7 @@ function bindEvents() {
 
   el.templateBtn.addEventListener('click', () => {
     if (!window.XLSX) {
-      showUploadError(strings.upload.errors.parseFailed);
+      showUploadError('upload.errors.parseFailed');
       return;
     }
     const wb = buildBlankTemplateWorkbook(window.XLSX, strings);
