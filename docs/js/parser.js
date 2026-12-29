@@ -8,6 +8,7 @@ export const TARGET_FIELDS = [
   'unit',
   'quantity',
   'months',
+  'percentCharged',
   'unitCost',
   'total',
 ];
@@ -97,6 +98,30 @@ const FIELD_SYNONYMS = {
     'mths',
     'mos',
   ],
+  percentCharged: [
+    '% charged',
+    'percent charged',
+    'pct charged',
+    'percentage charged',
+    'charged %',
+    'charge %',
+    'level of effort',
+    'loe',
+    'loe %',
+    '% loe',
+    '% of time',
+    'percent of time',
+    'time %',
+    '% time',
+    'allocation',
+    '% allocation',
+    'allocation %',
+    'effort',
+    '% effort',
+    'fte %',
+    'share %',
+    '% share',
+  ],
   unitCost: [
     'unit cost',
     'unit price',
@@ -146,12 +171,67 @@ export function validateFile({ name = '', size = 0 } = {}) {
   return { ok: true, errorKey: null };
 }
 
-export function parseCsvText(rawText) {
+function countUnquotedChar(line, ch) {
+  let count = 0;
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const c = line[i];
+    if (c === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (!inQuotes && c === ch) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+export function detectCsvDelimiter(rawText) {
+  const text = String(rawText ?? '').replace(/^\uFEFF/, '');
+  const lines = text
+    .split(/\r\n|\r|\n/)
+    .filter((line) => line.trim() !== '')
+    .slice(0, 15);
+
+  if (lines.length === 0) {
+    return ',';
+  }
+
+  let totalCommas = 0;
+  let totalSemicolons = 0;
+  const firstSemicolons = countUnquotedChar(lines[0], ';');
+  const firstCommas = countUnquotedChar(lines[0], ',');
+
+  for (const line of lines) {
+    totalCommas += countUnquotedChar(line, ',');
+    totalSemicolons += countUnquotedChar(line, ';');
+  }
+
+  if (firstSemicolons >= 2 && totalSemicolons > totalCommas) {
+    return ';';
+  }
+
+  if (firstSemicolons >= 2 && firstCommas <= 1) {
+    return ';';
+  }
+
+  if (totalSemicolons > 0 && totalCommas === 0) {
+    return ';';
+  }
+
+  return ',';
+}
+
+export function parseCsvText(rawText, delimiter = null) {
   const text = String(rawText ?? '').replace(/^\uFEFF/, '');
   if (text.trim() === '') {
     return [];
   }
 
+  const sep = delimiter || detectCsvDelimiter(text);
   const rows = [];
   let row = [];
   let field = '';
@@ -176,7 +256,7 @@ export function parseCsvText(rawText) {
 
     if (ch === '"') {
       inQuotes = true;
-    } else if (ch === ',') {
+    } else if (ch === sep) {
       row.push(field);
       field = '';
     } else if (ch === '\r') {
@@ -205,7 +285,25 @@ export function parseCsvText(rawText) {
   return rows;
 }
 
-export function parseNumber(value) {
+function stripNumericDecorators(raw) {
+  let str = String(raw).trim();
+  let negative = false;
+
+  if (str.startsWith('(') && str.endsWith(')')) {
+    negative = true;
+    str = str.slice(1, -1).trim();
+  }
+
+  str = str
+    .replace(/\u00A0/g, ' ')
+    .replace(/[$€£¥₹₱₦]/g, '')
+    .replace(/\b[A-Za-z]{3}\b/g, '')
+    .replace(/\s+/g, '');
+
+  return { str, negative };
+}
+
+export function parseNumber(value, numberFormat = 'auto') {
   if (value === null || value === undefined) {
     return null;
   }
@@ -218,33 +316,73 @@ export function parseNumber(value) {
     return null;
   }
 
-  let str = String(value).trim();
-  if (str === '') {
+  const trimmed = String(value).trim();
+  if (trimmed === '') {
     return null;
   }
 
   // Handle common empty/missing markers.
-  if (/^[-–—]+$/.test(str) || /^(n\/?a|none|null|tbd|nil)$/i.test(str)) {
+  if (/^[-–—]+$/.test(trimmed) || /^(n\/?a|none|null|tbd|nil)$/i.test(trimmed)) {
     return null;
   }
 
-  // Accounting parentheses e.g. "(500)" -> -500.
-  let negative = false;
-  if (str.startsWith('(') && str.endsWith(')')) {
-    negative = true;
-    str = str.slice(1, -1).trim();
-  }
+  const { str: rawStr, negative } = stripNumericDecorators(trimmed);
+  let str = rawStr;
 
-  // Strip currency symbols and 3-letter currency codes (e.g. USD, EUR, QAR, GBP).
-  str = str
-    .replace(/\u00A0/g, ' ')
-    .replace(/[$€£¥₹₱₦]/g, '')
-    .replace(/\b[A-Za-z]{3}\b/g, '')
-    .replace(/[\s,]+/g, '');
-
-  // Ignore trailing percent sign only if someone puts it in a numeric cell? No, strip nothing else.
   if (str === '' || str === '-' || str === '+') {
     return null;
+  }
+
+  if (str.includes('%')) {
+    return null;
+  }
+
+  const hasDot = str.includes('.');
+  const hasComma = str.includes(',');
+
+  if (numberFormat === 'comma-decimal') {
+    if (hasDot && hasComma && str.lastIndexOf('.') > str.lastIndexOf(',')) {
+      return null;
+    }
+    if ((str.match(/,/g) || []).length > 1) {
+      return null;
+    }
+    if (hasDot && !/^[+-]?\d{1,3}(\.\d{3})*(,\d+)?$/.test(str)) {
+      return null;
+    }
+    str = str.replace(/\./g, '').replace(',', '.');
+  } else if (numberFormat === 'dot-decimal') {
+    if (hasDot && hasComma && str.lastIndexOf(',') > str.lastIndexOf('.')) {
+      return null;
+    }
+    if ((str.match(/\./g) || []).length > 1) {
+      return null;
+    }
+    if (hasComma && !/^[+-]?\d{1,3}(,\d{3})*(\.\d+)?$/.test(str)) {
+      return null;
+    }
+    str = str.replace(/,/g, '');
+  } else {
+    // Auto mode
+    if (hasDot && hasComma) {
+      if (str.lastIndexOf(',') > str.lastIndexOf('.')) {
+        str = str.replace(/\./g, '').replace(',', '.');
+      } else {
+        str = str.replace(/,/g, '');
+      }
+    } else if (hasComma) {
+      if (/^[+-]?\d+,\d{1,2}$/.test(str)) {
+        str = str.replace(',', '.');
+      } else if (/^[+-]?\d{1,3}(,\d{3})+$/.test(str)) {
+        str = str.replace(/,/g, '');
+      } else {
+        return null;
+      }
+    } else if (hasDot) {
+      if (/^[+-]?\d{1,3}(\.\d{3}){2,}$/.test(str)) {
+        str = str.replace(/\./g, '');
+      }
+    }
   }
 
   if (!/^[+-]?(\d+(\.\d+)?|\.\d+)$/.test(str)) {
@@ -259,17 +397,202 @@ export function parseNumber(value) {
   return negative ? -Math.abs(parsed) : parsed;
 }
 
+export function parsePercentCharged(value, numberFormat = 'auto') {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      return null;
+    }
+    return value > 1 ? value / 100 : value;
+  }
+  const str = String(value).trim();
+  if (str === '' || /^[-–—]+$/.test(str) || /^(n\/?a|none|null|tbd|nil)$/i.test(str)) {
+    return null;
+  }
+  if (str.endsWith('%')) {
+    const inner = str.slice(0, -1).trim();
+    const num = parseNumber(inner, numberFormat);
+    return num !== null ? num / 100 : null;
+  }
+  const num = parseNumber(str, numberFormat);
+  if (num === null) {
+    return null;
+  }
+  return num > 1 ? num / 100 : num;
+}
+
+export function parseRulePercent(value, numberFormat = 'auto') {
+  if (value === null || value === undefined || String(value).trim() === '') {
+    return { empty: true, valid: true, value: null };
+  }
+  let str = String(value).trim();
+  if (str.endsWith('%')) {
+    str = str.slice(0, -1).trim();
+  }
+  if (str === '') {
+    return { empty: false, valid: false, value: null };
+  }
+  const num = parseNumber(str, numberFormat);
+  if (num === null || !Number.isFinite(num) || num < 0 || num > 100) {
+    return { empty: false, valid: false, value: null };
+  }
+  return { empty: false, valid: true, value: num };
+}
+
+export function parseRuleAmount(value, numberFormat = 'auto') {
+  if (value === null || value === undefined || String(value).trim() === '') {
+    return { empty: true, valid: true, value: null };
+  }
+  const num = parseNumber(value, numberFormat);
+  if (num === null || !Number.isFinite(num) || num <= 0) {
+    return { empty: false, valid: false, value: null };
+  }
+  return { empty: false, valid: true, value: num };
+}
+
+export function detectNumberFormat(
+  matrix = [],
+  headerRowIndex = 0,
+  mapping = {},
+  { csvDelimiter = null } = {}
+) {
+  const numericFields = ['quantity', 'months', 'percentCharged', 'unitCost', 'total'];
+  let dotEvidence = 0;
+  let commaEvidence = 0;
+  let ambiguousDotThree = 0;
+  let ambiguousCommaThree = 0;
+  let firstConflict = null;
+  let firstAmbiguousDot = null;
+  let firstAmbiguousComma = null;
+
+  for (let i = headerRowIndex + 1; i < matrix.length; i += 1) {
+    const row = matrix[i];
+    if (!Array.isArray(row)) {
+      continue;
+    }
+
+    for (const field of numericFields) {
+      const col = mapping[field];
+      if (col === null || col === undefined || col < 0 || col >= row.length) {
+        continue;
+      }
+      const raw = row[col];
+      if (typeof raw !== 'string') {
+        continue;
+      }
+      let trimmed = raw.trim();
+      if (trimmed === '' || /^[-–—]+$/.test(trimmed) || /^(n\/?a|none|null|tbd|nil)$/i.test(trimmed)) {
+        continue;
+      }
+      if (field === 'percentCharged' && trimmed.endsWith('%')) {
+        trimmed = trimmed.slice(0, -1).trim();
+      }
+      const { str } = stripNumericDecorators(trimmed);
+      if (!/^[+-]?[\d.,]+$/.test(str)) {
+        continue;
+      }
+
+      const hasDot = str.includes('.');
+      const hasComma = str.includes(',');
+
+      if (hasDot && hasComma) {
+        if (str.lastIndexOf(',') > str.lastIndexOf('.')) {
+          commaEvidence += 1;
+          if (!firstConflict) firstConflict = trimmed;
+        } else {
+          dotEvidence += 1;
+          if (!firstConflict) firstConflict = trimmed;
+        }
+      } else if (hasComma) {
+        const commaParts = str.split(',');
+        if (commaParts.length > 2) {
+          dotEvidence += 1;
+        } else {
+          const decPart = commaParts[1];
+          const intPart = commaParts[0].replace(/^[+-]/, '');
+          if (decPart.length !== 3 || intPart === '0' || intPart.length > 3) {
+            commaEvidence += 1;
+          } else {
+            ambiguousCommaThree += 1;
+            if (!firstAmbiguousComma) firstAmbiguousComma = trimmed;
+          }
+        }
+      } else if (hasDot) {
+        const dotParts = str.split('.');
+        if (dotParts.length > 2) {
+          commaEvidence += 1;
+        } else {
+          const decPart = dotParts[1];
+          const intPart = dotParts[0].replace(/^[+-]/, '');
+          if (decPart.length !== 3 || intPart === '0' || intPart.length > 3) {
+            dotEvidence += 1;
+          } else {
+            ambiguousDotThree += 1;
+            if (!firstAmbiguousDot) firstAmbiguousDot = trimmed;
+          }
+        }
+      }
+    }
+  }
+
+  if (dotEvidence > 0 && commaEvidence === 0) {
+    return { format: 'dot-decimal', ambiguous: false, example: null };
+  }
+  if (commaEvidence > 0 && dotEvidence === 0) {
+    return { format: 'comma-decimal', ambiguous: false, example: null };
+  }
+  if (dotEvidence > 0 && commaEvidence > 0) {
+    return { format: 'dot-decimal', ambiguous: true, example: firstConflict };
+  }
+
+  if (ambiguousDotThree > 0) {
+    return {
+      format: csvDelimiter === ';' ? 'comma-decimal' : 'dot-decimal',
+      ambiguous: true,
+      example: firstAmbiguousDot,
+    };
+  }
+  if (ambiguousCommaThree > 0 && csvDelimiter === ';') {
+    return {
+      format: 'comma-decimal',
+      ambiguous: true,
+      example: firstAmbiguousComma,
+    };
+  }
+
+  return {
+    format: csvDelimiter === ';' ? 'comma-decimal' : 'dot-decimal',
+    ambiguous: false,
+    example: null,
+  };
+}
+
 export function worksheetToMatrix(ws, XLSX) {
   if (!ws || !XLSX?.utils?.sheet_to_json) {
     return [];
   }
 
-  const rawMatrix = XLSX.utils.sheet_to_json(ws, {
+  let options = {
     header: 1,
     defval: '',
     raw: true,
     blankrows: true,
-  });
+  };
+
+  if (ws['!ref'] && XLSX.utils.decode_range) {
+    const decoded = XLSX.utils.decode_range(ws['!ref']);
+    options = {
+      ...options,
+      range: {
+        s: { r: 0, c: 0 },
+        e: { r: decoded.e.r, c: decoded.e.c },
+      },
+    };
+  }
+
+  const rawMatrix = XLSX.utils.sheet_to_json(ws, options);
 
   if (!Array.isArray(rawMatrix) || rawMatrix.length === 0) {
     return [];
@@ -340,7 +663,9 @@ function synonymScore(headerText, field) {
     return 0;
   }
 
-  // Disambiguate "unit cost" / "total cost" before plain "unit" / "cost".
+  const looksLikePercentField = /%|percent|pct|loe|effort|allocation|charged/.test(norm);
+
+  // Disambiguate overlapping terms cleanly.
   if (field === 'unit' && /\b(cost|price|rate|amount|value)\b/.test(norm)) {
     return 0;
   }
@@ -351,6 +676,15 @@ function synonymScore(headerText, field) {
     return 0;
   }
   if (field === 'description' && /\b(code|ref|id)\b/.test(norm) && !/\bdesc/.test(norm)) {
+    return 0;
+  }
+  if (field === 'months' && looksLikePercentField) {
+    return 0;
+  }
+  if (field === 'quantity' && looksLikePercentField) {
+    return 0;
+  }
+  if (field === 'unitCost' && looksLikePercentField) {
     return 0;
   }
 
@@ -448,7 +782,7 @@ function scoreHeaderCandidate(row) {
 }
 
 export function detectHeaderRow(matrix = []) {
-  const limit = Math.min(20, matrix.length);
+  const limit = Math.min(30, matrix.length);
   let bestIndex = 0;
   let bestScore = -Infinity;
 
@@ -473,9 +807,10 @@ export function parseSpreadsheetInput({ name = '', arrayBuffer = null, text = nu
         : arrayBuffer
           ? new TextDecoder('utf-8').decode(arrayBuffer)
           : '';
-    const matrix = parseCsvText(csvContent);
+    const csvDelimiter = detectCsvDelimiter(csvContent);
+    const matrix = parseCsvText(csvContent, csvDelimiter);
     return {
-      sheets: [{ name: 'Budget', matrix }],
+      sheets: [{ name: 'Budget', matrix, csvDelimiter }],
       defaultSheetIndex: 0,
     };
   }
@@ -491,6 +826,7 @@ export function parseSpreadsheetInput({ name = '', arrayBuffer = null, text = nu
   const sheets = sheetNames.map((sheetName) => ({
     name: sheetName,
     matrix: worksheetToMatrix(workbook.Sheets[sheetName], XLSX),
+    csvDelimiter: null,
   }));
 
   if (sheets.length === 0) {

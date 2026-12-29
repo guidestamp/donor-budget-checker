@@ -20,7 +20,7 @@ export function buildBlankTemplateWorkbook(XLSX, strings = en) {
   XLSX.utils.book_append_sheet(wb, budgetWs, strings.export.templateBudgetSheet);
 
   const infoWs = XLSX.utils.aoa_to_sheet(strings.export.templateInstructions);
-  infoWs['!cols'] = [{ wch: 16 }, { wch: 64 }];
+  infoWs['!cols'] = [{ wch: 22 }, { wch: 68 }];
   XLSX.utils.book_append_sheet(wb, infoWs, strings.export.templateInstructionsSheet);
 
   return wb;
@@ -28,7 +28,7 @@ export function buildBlankTemplateWorkbook(XLSX, strings = en) {
 
 export function buildFindingsWorkbook(XLSX, result, strings = en) {
   const wb = XLSX.utils.book_new();
-  const { summary, findings } = result;
+  const { summary, findings, notices = [] } = result;
 
   const findingsRows = [strings.export.findingsColumns];
   for (const item of findings) {
@@ -39,7 +39,7 @@ export function buildFindingsWorkbook(XLSX, result, strings = en) {
     findingsRows.push([
       groupLabel,
       item.title,
-      item.rowLabel,
+      item.rowBadge || item.rowLabel,
       item.amount,
       summary.currency || '',
       item.summary,
@@ -54,7 +54,7 @@ export function buildFindingsWorkbook(XLSX, result, strings = en) {
   findingsWs['!cols'] = [
     { wch: 24 },
     { wch: 22 },
-    { wch: 20 },
+    { wch: 24 },
     { wch: 14 },
     { wch: 10 },
     { wch: 56 },
@@ -80,11 +80,16 @@ export function buildFindingsWorkbook(XLSX, result, strings = en) {
     [m.fixCount, result.fixFindings.length],
     [m.agreementCount, result.agreementFindings.length],
     [m.totalFindings, result.findings.length],
-    [m.disclaimer, strings.results.disclaimer],
   ];
 
+  for (const notice of notices) {
+    summaryRows.push([m.notices, notice.message]);
+  }
+
+  summaryRows.push([m.disclaimer, strings.results.disclaimer]);
+
   const summaryWs = XLSX.utils.aoa_to_sheet(summaryRows);
-  summaryWs['!cols'] = [{ wch: 34 }, { wch: 56 }];
+  summaryWs['!cols'] = [{ wch: 34 }, { wch: 62 }];
   XLSX.utils.book_append_sheet(wb, summaryWs, strings.export.summarySheet);
 
   return wb;

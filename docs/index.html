@@ -10,12 +10,6 @@
     />
     <meta name="referrer" content="no-referrer" />
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230F5C4D'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' fill='none' stroke='%23FFFFFF' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
-    />
     <link rel="stylesheet" href="./styles.css" />
     <script src="./vendor/xlsx.full.min.js" defer></script>
     <script type="module" src="./js/app.js"></script>
@@ -141,6 +135,15 @@
             </div>
 
             <div class="mapping-grid" id="mapping-grid"></div>
+
+            <div id="number-format-box" class="number-format-box" hidden>
+              <p id="number-format-message" class="number-format-message"></p>
+              <div class="field">
+                <label for="number-format-select" data-i18n="mapping.numberFormatLabel"></label>
+                <select id="number-format-select"></select>
+              </div>
+            </div>
+
             <div id="mapping-error" class="alert-error" role="alert" hidden></div>
           </div>
         </section>
@@ -196,12 +199,14 @@
                   <input
                     id="overhead-input"
                     type="text"
-                    inputmode="decimal"
+                    inputmode="text"
                     autocomplete="off"
                   />
                   <p class="field-hint" data-i18n="rules.overheadLimitHint"></p>
                 </div>
               </div>
+
+              <div id="rules-error" class="alert-error" role="alert" hidden></div>
 
               <div class="rules-submit">
                 <button type="submit" id="run-check-btn" class="btn btn-primary btn-run" data-i18n="rules.runButton"></button>
@@ -245,6 +250,8 @@
             <p id="disclaimer-text" data-i18n="results.disclaimer"></p>
             <p id="tolerance-note" class="tolerance-note"></p>
           </div>
+
+          <div id="results-notices" class="notices-stack" role="status" hidden></div>
 
           <div id="zero-findings-banner" class="zero-banner" hidden>
             <p data-i18n="results.noFindingsBanner"></p>

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import XLSX from 'xlsx';
+import XLSX, { version as xlsxVersion } from 'xlsx';
 
 import { runBudgetChecks } from '../docs/js/checker.js';
 import {
@@ -12,11 +12,14 @@ import {
 } from '../docs/js/exporter.js';
 import { en, STARTER_PACK_URL } from '../docs/js/i18n/en.js';
 import {
+  detectCsvDelimiter,
   detectHeaderRow,
+  detectNumberFormat,
   guessColumnMapping,
   MAX_FILE_BYTES,
   parseCsvText,
   parseNumber,
+  parsePercentCharged,
   parseSpreadsheetInput,
   validateFile,
 } from '../docs/js/parser.js';
@@ -28,10 +31,27 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-function runFromMatrix(matrix, config = SAMPLE_CONFIG) {
+const BASE_CONFIG = {
+  currency: 'USD',
+  grantCeiling: 50000,
+  overheadLimitPct: 10,
+};
+
+function makeBaseRows() {
+  return [
+    ['code', 'category', 'description', 'type', 'unit', 'quantity', 'months', 'unit cost', 'total'],
+    ['1.1', 'Staff', 'Project manager', 'direct', 'person', 1, 12, 2000, 24000],
+    ['1.2', 'Staff', 'Accountant', 'direct', 'person', 1, 12, 1000, 12000],
+    ['2.1', 'Activities', 'Workshops', 'direct', 'event', 4, 1, 1000, 4000],
+    ['3.1', 'Overhead', 'Overhead', 'overhead', '', '', '', '', 4000],
+    ['', '', 'GRAND TOTAL', '', '', '', '', '', 44000],
+  ];
+}
+
+function runFromMatrix(matrix, config = SAMPLE_CONFIG, extra = {}) {
   const headerRowIndex = detectHeaderRow(matrix);
   const mapping = guessColumnMapping(matrix[headerRowIndex]);
-  return runBudgetChecks({ matrix, headerRowIndex, mapping, config, strings: en });
+  return runBudgetChecks({ matrix, headerRowIndex, mapping, config, strings: en, ...extra });
 }
 
 function assertExactEightSampleFindings(result) {
@@ -42,7 +62,7 @@ function assertExactEightSampleFindings(result) {
   const [f1, f2, f3, f4] = result.fixFindings;
   const [a1, a2, a3, a4] = result.agreementFindings;
 
-  // 1. Line 2.2 is 500 too high (should be 3000).
+  // 1. Line 2.2 is 500 too high (should be 3,000).
   assert.equal(f1.check, 'line_math');
   assert.equal(f1.code, '2.2');
   assert.equal(f1.amount, 500);
@@ -50,33 +70,35 @@ function assertExactEightSampleFindings(result) {
   assert.equal(f1.stated, 3500);
   assert.match(f1.summary, /2\.2/);
   assert.match(f1.summary, /500/);
-  assert.match(f1.summary, /3000/);
+  assert.match(f1.summary, /3,000/);
+  assert.match(f1.summary, /3,500/);
 
-  // 2. The grand total is 100 more than its lines (111111).
+  // 2. The grand total is 100 more than its lines (111,111).
   assert.equal(f2.check, 'grand_total');
   assert.equal(f2.amount, 100);
   assert.equal(f2.sumStatedLines, 111111);
   assert.equal(f2.statedGrandTotal, 111211);
   assert.match(f2.summary, /100/);
-  assert.match(f2.summary, /111111/);
+  assert.match(f2.summary, /111,111/);
 
-  // 3. Overhead is 1161 over the limit of 9950, and looks like 10% of the whole budget.
+  // 3. Overhead is 1,161 over the limit of 9,950, and looks like 10% of the whole budget.
   assert.equal(f3.check, 'overhead');
   assert.equal(f3.amount, 1161);
   assert.equal(f3.allowedOverhead, 9950);
   assert.equal(f3.chargedOverhead, 11111);
   assert.equal(f3.looksLikeWholeBudget, true);
-  assert.match(f3.summary, /1161/);
-  assert.match(f3.summary, /9950/);
+  assert.match(f3.summary, /1,161/);
+  assert.match(f3.summary, /9,950/);
   assert.match(f3.summary, /whole budget/i);
 
-  // 4. The recalculated budget of 110611 is 611 over the ceiling.
+  // 4. The recalculated budget of 110,611 is 611 over the ceiling of 110,000.
   assert.equal(f4.check, 'ceiling');
   assert.equal(f4.amount, 611);
   assert.equal(f4.recalcBudget, 110611);
   assert.equal(f4.ceiling, 110000);
-  assert.match(f4.summary, /110611/);
+  assert.match(f4.summary, /110,611/);
   assert.match(f4.summary, /611/);
+  assert.match(f4.summary, /110,000/);
 
   // 5. Lines 3.1 and 3.3 look like duplicates.
   assert.equal(a1.check, 'duplicate');
@@ -103,9 +125,10 @@ function assertExactEightSampleFindings(result) {
   assert.equal(a4.amount, 5400);
   assert.match(a4.summary, /4\.2/);
 
-  // Every finding includes row label, numeric amount, and one-sentence action.
+  // Every finding includes row label, row badge, numeric amount, and one-sentence action.
   for (const item of result.findings) {
     assert.ok(item.rowLabel.length > 0);
+    assert.ok(item.rowBadge.length > 0);
     assert.equal(typeof item.amount, 'number');
     assert.ok(item.action.length > 10);
   }
@@ -127,6 +150,7 @@ function collectStrings(obj, out = []) {
 }
 
 describe('Donor Budget Checker', () => {
+  // === Existing 11 Tests ===
   it('finds the exact 8 expected findings and no others on the sample CSV dataset', () => {
     const parsed = parseSpreadsheetInput({ name: SAMPLE_FILENAME, text: SAMPLE_CSV }, XLSX);
     const matrix = parsed.sheets[parsed.defaultSheetIndex].matrix;
@@ -229,10 +253,10 @@ describe('Donor Budget Checker', () => {
     ];
     const ws = XLSX.utils.aoa_to_sheet(aoa);
     ws['!merges'] = [
-      { s: { r: 0, c: 0 }, e: { r: 0, c: 8 } }, // Title banner across columns
-      { s: { r: 2, c: 1 }, e: { r: 3, c: 1 } }, // Merged Category "Staff"
-      { s: { r: 2, c: 3 }, e: { r: 3, c: 3 } }, // Merged Type "direct"
-      { s: { r: 5, c: 1 }, e: { r: 5, c: 7 } }, // Merged "GRAND TOTAL" label
+      { s: { r: 0, c: 0 }, e: { r: 0, c: 8 } },
+      { s: { r: 2, c: 1 }, e: { r: 3, c: 1 } },
+      { s: { r: 2, c: 3 }, e: { r: 3, c: 3 } },
+      { s: { r: 5, c: 1 }, e: { r: 5, c: 7 } },
     ];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Budget');
@@ -241,12 +265,9 @@ describe('Donor Budget Checker', () => {
     const parsed = parseSpreadsheetInput({ name: 'merged.xlsx', arrayBuffer: buffer }, XLSX);
     const matrix = parsed.sheets[0].matrix;
 
-    // Header row should skip row 0 banner and land on row 1.
     assert.equal(detectHeaderRow(matrix), 1);
-    // Vertical string merges filled down.
     assert.equal(matrix[3][1], 'Staff');
     assert.equal(matrix[3][3], 'direct');
-    // Horizontal merge did not duplicate GRAND TOTAL into numeric columns.
     assert.equal(matrix[5][2], '');
 
     const result = runFromMatrix(matrix, {
@@ -321,11 +342,8 @@ describe('Donor Budget Checker', () => {
   it('checks vague wording, all 10 cost-to-question terms, and double-count rules accurately', () => {
     const matrix = [
       ['code', 'category', 'description', 'type', 'unit', 'quantity', 'months', 'unit cost', 'total'],
-      // "Other" in category alone with a specific description must NOT flag as vague.
       ['1.1', 'Other', 'Solar water pump', 'direct', 'unit', 1, 1, 1000, 1000],
-      // Both description ("Miscellaneous") and unit ("lump sum") match -> still ONLY 1 vague finding.
       ['1.2', 'Travel', 'Miscellaneous', 'direct', 'lump sum', 1, 1, 500, 500],
-      // All 10 cost-to-question keywords.
       ['2.1', 'Events', 'Alcohol for launch', 'direct', 'event', 1, 1, 100, 100],
       ['2.2', 'Events', 'Team entertainment', 'direct', 'event', 1, 1, 100, 100],
       ['2.3', 'Events', 'Gifts for guests', 'direct', 'set', 1, 1, 100, 100],
@@ -336,7 +354,6 @@ describe('Donor Budget Checker', () => {
       ['2.8', 'Policy', 'Lobbying campaign', 'direct', 'item', 1, 1, 100, 100],
       ['2.9', 'Growth', 'Fundraising dinner', 'direct', 'event', 1, 1, 100, 100],
       ['2.10', 'Reserve', 'Contingency reserve', 'direct', 'item', 1, 1, 100, 100],
-      // Double count: direct lines flagged, overhead line NOT flagged.
       ['3.1', 'Ops', 'Head office utilities', 'direct', 'month', 1, 1, 300, 300],
       ['3.2', 'Ops', 'General administration', 'direct', 'month', 1, 1, 400, 400],
       ['4.1', 'Overhead', 'General administration', 'overhead', '', '', '', '', 200],
@@ -379,7 +396,6 @@ describe('Donor Budget Checker', () => {
 
     assert.deepEqual(rereadFindings.SheetNames, ['Findings', 'Summary']);
     const findingRows = XLSX.utils.sheet_to_json(rereadFindings.Sheets.Findings, { header: 1 });
-    // Header + 8 findings + blank + disclaimer row = 11 rows.
     assert.equal(findingRows.length, 11);
     assert.equal(findingRows[10][0], en.results.disclaimer);
   });
@@ -401,5 +417,314 @@ describe('Donor Budget Checker', () => {
     );
     assert.equal(en.results.starterPackButton, 'Get the free NGO finance Starter Pack');
     assert.equal(STARTER_PACK_URL, 'https://moalsarafandi.gumroad.com/l/ngo-finance');
+  });
+
+  // === New Tests A–K ===
+  it('Test A: Base budget has 0 findings', () => {
+    const result = runFromMatrix(makeBaseRows(), BASE_CONFIG);
+    assert.equal(result.findings.length, 0);
+    assert.equal(result.summary.recalcDirect, 40000);
+    assert.equal(result.summary.chargedOverhead, 4000);
+    assert.equal(result.summary.recalcBudget, 44000);
+    assert.equal(result.notices.length, 0);
+  });
+
+  it('Test B: Base with "TOTAL" in the code column has 0 findings and direct costs 40,000', () => {
+    const rows = makeBaseRows();
+    rows[5] = ['TOTAL', '', '', '', '', '', '', '', 44000];
+    const result = runFromMatrix(rows, BASE_CONFIG);
+    assert.equal(result.findings.length, 0);
+    assert.equal(result.summary.recalcDirect, 40000);
+    assert.equal(result.summary.statedGrandTotal, 44000);
+    assert.equal(result.summary.lineCount, 4);
+  });
+
+  it('Test C: Base with quantity 6 on the grand total row has 0 findings', () => {
+    const rows = makeBaseRows();
+    rows[5] = ['', '', 'GRAND TOTAL', '', '', 6, '', '', 44000];
+    const result = runFromMatrix(rows, BASE_CONFIG);
+    assert.equal(result.findings.length, 0);
+    assert.equal(result.summary.recalcDirect, 40000);
+    assert.equal(result.summary.lineCount, 4);
+  });
+
+  it('Test D: Base plus section rows "1 Staff costs 36000" and "2 Activity costs 4000" has 0 findings and direct costs 40,000', () => {
+    const rows = [
+      ['code', 'category', 'description', 'type', 'unit', 'quantity', 'months', 'unit cost', 'total'],
+      ['1', 'Staff', 'Staff costs', '', '', '', '', '', 36000],
+      ['1.1', 'Staff', 'Project manager', 'direct', 'person', 1, 12, 2000, 24000],
+      ['1.2', 'Staff', 'Accountant', 'direct', 'person', 1, 12, 1000, 12000],
+      ['2', 'Activities', 'Activity costs', '', '', '', '', '', 4000],
+      ['2.1', 'Activities', 'Workshops', 'direct', 'event', 4, 1, 1000, 4000],
+      ['3.1', 'Overhead', 'Overhead', 'overhead', '', '', '', '', 4000],
+      ['', '', 'GRAND TOTAL', '', '', '', '', '', 44000],
+    ];
+    const result = runFromMatrix(rows, BASE_CONFIG);
+    assert.equal(result.findings.length, 0);
+    assert.equal(result.summary.recalcDirect, 40000);
+    assert.equal(result.summary.lineCount, 4);
+
+    // Off-by-1,000 section subtotal produces a Fix subtotal finding without double-counting.
+    rows[1][8] = 35000;
+    const offResult = runFromMatrix(rows, BASE_CONFIG);
+    assert.equal(offResult.summary.recalcDirect, 40000);
+    assert.equal(offResult.findings.length, 1);
+    assert.equal(offResult.findings[0].check, 'subtotal');
+    assert.equal(offResult.findings[0].group, 'fix');
+    assert.equal(offResult.findings[0].amount, 1000);
+    assert.match(offResult.findings[0].summary, /1,000/);
+    assert.match(offResult.findings[0].summary, /36,000/);
+  });
+
+  it('Test E: Base with "Total Staff 36000" row whose label is in the code column has 0 findings', () => {
+    const rows = [
+      ['code', 'category', 'description', 'type', 'unit', 'quantity', 'months', 'unit cost', 'total'],
+      ['1.1', 'Staff', 'Project manager', 'direct', 'person', 1, 12, 2000, 24000],
+      ['1.2', 'Staff', 'Accountant', 'direct', 'person', 1, 12, 1000, 12000],
+      ['Total Staff', '', '', '', '', '', '', '', 36000],
+      ['2.1', 'Activities', 'Workshops', 'direct', 'event', 4, 1, 1000, 4000],
+      ['3.1', 'Overhead', 'Overhead', 'overhead', '', '', '', '', 4000],
+      ['', '', 'GRAND TOTAL', '', '', '', '', '', 44000],
+    ];
+    const result = runFromMatrix(rows, BASE_CONFIG);
+    assert.equal(result.findings.length, 0);
+    assert.equal(result.summary.recalcDirect, 40000);
+    assert.equal(result.summary.lineCount, 4);
+
+    // Also verifies sum-match subtotal row with no code prefix or "Total" keyword.
+    const sumMatchRows = [
+      ['code', 'category', 'description', 'type', 'unit', 'quantity', 'months', 'unit cost', 'total'],
+      ['1.1', 'Staff', 'Project manager', 'direct', 'person', 1, 12, 2000, 24000],
+      ['1.2', 'Staff', 'Accountant', 'direct', 'person', 1, 12, 1000, 12000],
+      ['', 'Staff', 'Section summary', '', '', '', '', '', 36000],
+      ['2.1', 'Activities', 'Workshops', 'direct', 'event', 4, 1, 1000, 4000],
+      ['3.1', 'Overhead', 'Overhead', 'overhead', '', '', '', '', 4000],
+      ['', '', 'GRAND TOTAL', '', '', '', '', '', 44000],
+    ];
+    const sumMatchResult = runFromMatrix(sumMatchRows, BASE_CONFIG);
+    assert.equal(sumMatchResult.findings.length, 0);
+    assert.equal(sumMatchResult.summary.recalcDirect, 40000);
+  });
+
+  it('Test F: Workshops with blank months, total 4500, grand total 44500 produces exactly 1 finding (line 2.1 is 500 too high)', () => {
+    const rows = makeBaseRows();
+    rows[3] = ['2.1', 'Activities', 'Workshops', 'direct', 'event', 4, '', 1000, 4500];
+    rows[5] = ['', '', 'GRAND TOTAL', '', '', '', '', '', 44500];
+    const result = runFromMatrix(rows, BASE_CONFIG);
+    assert.equal(result.findings.length, 1);
+    assert.equal(result.findings[0].check, 'line_math');
+    assert.equal(result.findings[0].code, '2.1');
+    assert.equal(result.findings[0].amount, 500);
+    assert.equal(result.findings[0].expected, 4000);
+    assert.match(result.findings[0].summary, /2\.1/);
+    assert.match(result.findings[0].summary, /500/);
+    assert.match(result.findings[0].summary, /too high/i);
+  });
+
+  it('Test G: Without Type column detects overhead labels, protects job titles, and warns when none found', () => {
+    const rowsIndirect = [
+      ['code', 'category', 'description', 'unit', 'quantity', 'months', 'unit cost', 'total'],
+      ['1.1', 'Staff', 'Project manager', 'person', 1, 12, 2000, 24000],
+      ['1.2', 'Staff', 'Accountant', 'person', 1, 12, 1000, 12000],
+      ['2.1', 'Activities', 'Workshops', 'event', 4, 1, 1000, 4000],
+      ['3.1', 'Support', 'Indirect costs (10%)', '', '', '', '', 8000],
+      ['', '', 'GRAND TOTAL', '', '', '', '', 48000],
+    ];
+    const resIndirect = runFromMatrix(rowsIndirect, BASE_CONFIG);
+    assert.equal(resIndirect.findings.length, 1);
+    assert.equal(resIndirect.findings[0].check, 'overhead');
+    assert.equal(resIndirect.findings[0].amount, 4000);
+    assert.equal(resIndirect.findings[0].allowedOverhead, 4000);
+    assert.match(resIndirect.findings[0].summary, /4,000/);
+
+    const rowsAdmin = structuredClone(rowsIndirect);
+    rowsAdmin[4][2] = 'Administrative costs 7%';
+    const resAdmin = runFromMatrix(rowsAdmin, BASE_CONFIG);
+    assert.equal(resAdmin.findings.length, 1);
+    assert.equal(resAdmin.findings[0].check, 'overhead');
+    assert.equal(resAdmin.findings[0].amount, 4000);
+    assert.equal(resAdmin.findings[0].allowedOverhead, 4000);
+
+    // "Overhead 7%" and "Support costs" also count as overhead; "Administrative assistant" does NOT.
+    const rowsMixed = [
+      ['code', 'category', 'description', 'unit', 'quantity', 'months', 'unit cost', 'total'],
+      ['1.1', 'Support costs', 'Administrative assistant', 'person', 1, 12, 1000, 12000],
+      ['2.1', 'Support', 'Overhead 7%', '', '', '', '', 600],
+      ['2.2', 'Support', 'Support costs', '', '', '', '', 600],
+      ['', '', 'GRAND TOTAL', '', '', '', '', 13200],
+    ];
+    const resMixed = runFromMatrix(rowsMixed, BASE_CONFIG);
+    assert.equal(resMixed.summary.recalcDirect, 12000);
+    assert.equal(resMixed.summary.chargedOverhead, 1200);
+    assert.equal(resMixed.findings.length, 0);
+
+    // Notice when overhead limit is entered and no overhead line is found.
+    const rowsNoOverhead = [
+      ['code', 'category', 'description', 'unit', 'quantity', 'months', 'unit cost', 'total'],
+      ['1.1', 'Staff', 'Administrative assistant', 'person', 1, 12, 1000, 12000],
+      ['', '', 'GRAND TOTAL', '', '', '', '', 12000],
+    ];
+    const resNotice = runFromMatrix(rowsNoOverhead, BASE_CONFIG);
+    assert.equal(resNotice.summary.overheadLineCount, 0);
+    assert.equal(resNotice.notices.length, 1);
+    assert.equal(resNotice.notices[0].type, 'no_overhead_line');
+    assert.match(resNotice.notices[0].message, /10%/);
+  });
+
+  it('Test H: Header on Excel row 5 (rows 1–4 blank) reports exact Excel row 6 and aligns merged cells', () => {
+    const aoa = [
+      ['', '', '', '', '', '', '', '', ''],
+      ['', '', '', '', '', '', '', '', ''],
+      ['', '', '', '', '', '', '', '', ''],
+      ['', '', '', '', '', '', '', '', ''],
+      ['code', 'category', 'description', 'type', 'unit', 'quantity', 'months', 'unit cost', 'total'],
+      ['1.1', 'Staff', 'Project manager', 'direct', 'person', 1, 12, 2000, 25000],
+      ['1.2', '', 'Accountant', 'direct', 'person', 1, 12, 1000, 12000],
+      ['2.1', 'Activities', 'Workshops', 'direct', 'event', 4, 1, 1000, 4000],
+      ['3.1', 'Overhead', 'Overhead', 'overhead', '', '', '', '', 4000],
+      ['', '', 'GRAND TOTAL', '', '', '', '', '', 45000],
+    ];
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    // Simulate Excel trimming leading blank rows in !ref while preserving !merges coordinates!
+    ws['!ref'] = 'A5:I10';
+    ws['!merges'] = [
+      { s: { r: 5, c: 1 }, e: { r: 6, c: 1 } }, // Excel B6:B7 merged ("Staff")
+    ];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Budget');
+    const buffer = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+
+    const parsed = parseSpreadsheetInput({ name: 'shifted.xlsx', arrayBuffer: buffer }, XLSX);
+    const matrix = parsed.sheets[0].matrix;
+
+    assert.equal(detectHeaderRow(matrix), 4); // Excel row 5 (0-based 4)
+    assert.equal(matrix[6][1], 'Staff'); // Vertical merge filled down to Excel row 7 (0-based 6)
+
+    const result = runFromMatrix(matrix, BASE_CONFIG);
+    assert.equal(result.findings.length, 1);
+    assert.equal(result.findings[0].check, 'line_math');
+    assert.equal(result.findings[0].code, '1.1');
+    assert.equal(result.findings[0].excelRow, 6);
+    assert.equal(result.findings[0].amount, 1000);
+    assert.match(result.findings[0].rowBadge, /Row 6/);
+    assert.match(result.findings[0].summary, /1,000/);
+  });
+
+  it('Test I: Supports % charged column (0.5, 50, 50%, LOE, % of time)', () => {
+    const rows = [
+      ['code', 'category', 'description', 'type', 'unit', 'quantity', 'months', '% charged', 'unit cost', 'total'],
+      ['1.1', 'Staff', 'Project manager', 'direct', 'person', 1, 12, '50%', 2000, 12000],
+      ['1.2', 'Staff', 'Accountant', 'direct', 'person', 1, 12, '25%', 1000, 3000],
+      ['2.1', 'Activities', 'Workshops', 'direct', 'event', 4, 1, '100%', 1000, 4000],
+      ['3.1', 'Overhead', 'Overhead', 'overhead', '', '', '', '', '', 1900],
+      ['', '', 'GRAND TOTAL', '', '', '', '', '', '', 20900],
+    ];
+    const result = runFromMatrix(rows, BASE_CONFIG);
+    assert.equal(result.findings.length, 0);
+    assert.equal(result.summary.recalcDirect, 19000);
+    assert.equal(result.summary.chargedOverhead, 1900);
+    assert.equal(result.summary.recalcBudget, 20900);
+
+    // Check % charged parsing variants & header synonyms.
+    assert.equal(parsePercentCharged(0.5), 0.5);
+    assert.equal(parsePercentCharged(50), 0.5);
+    assert.equal(parsePercentCharged('50'), 0.5);
+    assert.equal(parsePercentCharged('50%'), 0.5);
+    assert.equal(parsePercentCharged('100%'), 1);
+
+    const loeMap = guessColumnMapping(['code', 'description', 'qty', 'months', 'LOE', 'unit cost', 'total']);
+    assert.equal(loeMap.percentCharged, 4);
+    assert.equal(loeMap.months, 3);
+
+    const timeMap = guessColumnMapping(['code', 'description', 'qty', 'months', '% of time', 'unit cost', 'total']);
+    assert.equal(timeMap.percentCharged, 4);
+    assert.equal(timeMap.months, 3);
+  });
+
+  it('Test J: Parses semicolon CSV with European decimal numbers and flags ambiguous formats', () => {
+    const csv = [
+      'code;category;description;type;unit;quantity;months;unit cost;total',
+      '1.1;Staff;Project manager;direct;person;1;12;1500,50;18006',
+      ';;GRAND TOTAL;;;;;;18006',
+    ].join('\n');
+
+    assert.equal(detectCsvDelimiter(csv), ';');
+    const parsed = parseSpreadsheetInput({ name: 'euro.csv', text: csv }, XLSX);
+    const sheet = parsed.sheets[0];
+    assert.equal(sheet.csvDelimiter, ';');
+
+    const result = runFromMatrix(sheet.matrix, BASE_CONFIG, { csvDelimiter: sheet.csvDelimiter });
+    assert.equal(result.findings.length, 0);
+    assert.equal(result.summary.recalcDirect, 18006);
+    assert.equal(result.numberFormat, 'comma-decimal');
+
+    // Also verifies full 1.500,50 European notation.
+    assert.equal(parseNumber('1.500,50', 'comma-decimal'), 1500.5);
+    assert.equal(parseNumber('1.500,50', 'auto'), 1500.5);
+
+    // Ambiguous format detection when only 1.500 appears.
+    const ambigMatrix = [
+      ['code', 'description', 'quantity', 'months', 'unit cost', 'total'],
+      ['1.1', 'Supplies', '1', '1', '1.500', '1.500'],
+    ];
+    const ambigMap = guessColumnMapping(ambigMatrix[0]);
+    const ambigInfo = detectNumberFormat(ambigMatrix, 0, ambigMap);
+    assert.equal(ambigInfo.ambiguous, true);
+    assert.equal(ambigInfo.example, '1.500');
+  });
+
+  it('Test K: Overhead limit "10%" produces identical results to "10", and unreadable rules error explicitly', () => {
+    const rows = makeBaseRows();
+    rows[4][8] = 6000;
+    rows[5][8] = 46000;
+
+    const resPlain = runFromMatrix(rows, {
+      currency: 'USD',
+      grantCeiling: '50000',
+      overheadLimitPct: '10',
+    });
+    const resPct = runFromMatrix(rows, {
+      currency: 'USD',
+      grantCeiling: '50000',
+      overheadLimitPct: '10%',
+    });
+
+    assert.deepEqual(resPct.findings, resPlain.findings);
+    assert.equal(resPct.summary.allowedOverhead, 4000);
+    assert.equal(resPct.findings.length, 1);
+
+    // Unreadable ceiling / overhead limit must populate configErrors instead of skipping silently.
+    const resBad = runFromMatrix(makeBaseRows(), {
+      currency: 'USD',
+      grantCeiling: 'abc',
+      overheadLimitPct: '150%',
+    });
+    assert.equal(resBad.configErrors.length, 2);
+    assert.deepEqual(
+      resBad.configErrors.map((e) => e.field).sort(),
+      ['grantCeiling', 'overheadLimitPct']
+    );
+  });
+
+  // === Fixes 9 & 10 Regression Checks ===
+  it('Fix 9: Uses SheetJS 0.20.3 vendored locally instead of npm 0.18.5', () => {
+    assert.equal(xlsxVersion, '0.20.3');
+    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '../package.json'), 'utf8'));
+    assert.equal(pkg.dependencies.xlsx, 'file:./vendor/xlsx-0.20.3.tgz');
+    assert.ok(fs.existsSync(path.join(__dirname, '../vendor/xlsx-0.20.3.tgz')));
+    const bundle = fs.readFileSync(path.join(__dirname, '../docs/vendor/xlsx.full.min.js'), 'utf8');
+    assert.ok(bundle.includes('0.20.3'));
+    assert.ok(!bundle.includes('0.18.5'));
+  });
+
+  it('Fix 10: Makes zero external font or stylesheet requests', () => {
+    const html = fs.readFileSync(path.join(__dirname, '../docs/index.html'), 'utf8');
+    const css = fs.readFileSync(path.join(__dirname, '../docs/styles.css'), 'utf8');
+    const server = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
+
+    for (const content of [html, css, server]) {
+      assert.doesNotMatch(content, /fonts\.googleapis\.com/i);
+      assert.doesNotMatch(content, /fonts\.gstatic\.com/i);
+    }
   });
 });

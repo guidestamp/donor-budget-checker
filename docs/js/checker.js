@@ -1,5 +1,11 @@
 import { en, t } from './i18n/en.js';
-import { parseNumber } from './parser.js';
+import {
+  detectNumberFormat,
+  parseNumber,
+  parsePercentCharged,
+  parseRuleAmount,
+  parseRulePercent,
+} from './parser.js';
 
 const TOLERANCE = 1;
 const EPS = 1e-9;
@@ -8,15 +14,16 @@ const GRAND_TOTAL_PATTERNS = [
   /\bgrand\s*total\b/i,
   /\btotal\s+(project\s+)?(budget|cost|costs|grant|expenditure)\b/i,
   /\boverall\s+total\b/i,
+  /^(total|budget\s+total|project\s+total|grant\s+total)\s*:?$/i,
 ];
 
-const SUBTOTAL_PATTERNS = [
+const GRAND_TOTAL_CODE_PATTERN =
+  /^(grand\s*total|total|budget\s+total|project\s+total|grant\s+total|overall\s+total)\s*:?$/i;
+
+const SUBTOTAL_LABEL_PATTERNS = [
   /\bsub[\s-]*total\b/i,
-  /\btotal\s+direct(\s+costs?)?\b/i,
-  /\bdirect\s+costs?\s+total\b/i,
-  /\b(category|section)\s+total\b/i,
-  /\btotal\s+(for|of)\b/i,
-  /^total\s*[-:]/i,
+  /^total\b/i,
+  /\b(category|section|direct\s+costs?)\s+total\b/i,
 ];
 
 const OVERHEAD_TYPE_PATTERN =
@@ -24,8 +31,18 @@ const OVERHEAD_TYPE_PATTERN =
 
 const DIRECT_TYPE_PATTERN = /\b(direct|program(?:me)?|activity|project)\b/i;
 
-const OVERHEAD_LABEL_FALLBACK_PATTERN =
-  /^(overhead|indirect\s+costs?|icr|nicra|program(?:me)?\s+support(\s+costs?)?|management\s+fee|overhead\s+rate)$/i;
+const JOB_TITLE_PATTERN =
+  /\b(assistant|officer|manager|coordinator|specialist|clerk|director|staff|salary|salaries|consultant|driver|guard|cleaner|worker|technician|intern|advisor|adviser|lead|accountant|engineer|trainer|nurse|doctor)\b/i;
+
+const OVERHEAD_LABEL_PATTERNS = [
+  /\boverhead\b/i,
+  /\bindirect\s+(costs?|expenses?|rate|overhead)\b/i,
+  /\b(icr|nicra|psc)\b/i,
+  /\badmin(?:istrative)?\s+(costs?|fees?|overhead|expenses?)\b/i,
+  /\b(program(?:me)?\s+)?support\s+costs?\b/i,
+  /\bprogram(?:me)?\s+support\b/i,
+  /\bmanagement\s+fees?\b/i,
+];
 
 const VAGUE_PATTERN =
   /\b(miscellaneous|misc|other|sundry|lump[\s-]*sum|lumpsum|various)\b/i;
@@ -78,12 +95,22 @@ function formatPlainNumber(value) {
     return '0';
   }
   const rounded = Math.abs(value - Math.round(value)) < 0.005 ? Math.round(value) : round2(value);
-  return String(rounded);
+  return new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  }).format(rounded);
 }
 
 function rowLabelForLine(line, strings) {
   if (line.code) {
     return t(strings, 'results.lineWordSingular', { code: line.code });
+  }
+  return t(strings, 'results.rowWord', { row: line.excelRow });
+}
+
+function rowBadgeForLine(line, strings) {
+  if (line.code) {
+    return t(strings, 'results.rowWithLine', { row: line.excelRow, code: line.code });
   }
   return t(strings, 'results.rowWord', { row: line.excelRow });
 }
@@ -116,34 +143,38 @@ function rowHasAnyContent(row) {
   return row.some((cell) => cleanText(cell) !== '');
 }
 
-function isGrandTotalText(textCells, code) {
+function isGrandTotalRow(textCells, code) {
+  if (code && !GRAND_TOTAL_CODE_PATTERN.test(code)) {
+    return false;
+  }
   for (const text of textCells) {
     if (GRAND_TOTAL_PATTERNS.some((re) => re.test(text))) {
       return true;
     }
-    if (!code && /^(total|budget total)$/i.test(text)) {
+  }
+  return false;
+}
+
+function isSubtotalLabelText(textCells) {
+  for (const text of textCells) {
+    if (SUBTOTAL_LABEL_PATTERNS.some((re) => re.test(text))) {
       return true;
     }
   }
   return false;
 }
 
-function isSubtotalText(textCells, code, typeText) {
-  if (typeText && OVERHEAD_TYPE_PATTERN.test(typeText)) {
+function looksLikeOverheadLabel(text) {
+  if (!text) {
     return false;
   }
-  for (const text of textCells) {
-    if (SUBTOTAL_PATTERNS.some((re) => re.test(text))) {
-      return true;
-    }
-    if (!code && /^total\s+\w+/i.test(text)) {
-      return true;
-    }
+  if (JOB_TITLE_PATTERN.test(text)) {
+    return false;
   }
-  return false;
+  return OVERHEAD_LABEL_PATTERNS.some((re) => re.test(text));
 }
 
-function classifyLineType(typeText, description, category) {
+function classifyLineType(typeText, description, category, code) {
   if (typeText) {
     if (OVERHEAD_TYPE_PATTERN.test(typeText)) {
       return 'overhead';
@@ -152,13 +183,135 @@ function classifyLineType(typeText, description, category) {
       return 'direct';
     }
   }
-  if (
-    OVERHEAD_LABEL_FALLBACK_PATTERN.test(description) ||
-    OVERHEAD_LABEL_FALLBACK_PATTERN.test(category)
-  ) {
-    return 'overhead';
+  if (description) {
+    return looksLikeOverheadLabel(description) ? 'overhead' : 'direct';
+  }
+  if (category) {
+    return looksLikeOverheadLabel(category) ? 'overhead' : 'direct';
+  }
+  if (code) {
+    return looksLikeOverheadLabel(code) ? 'overhead' : 'direct';
   }
   return 'direct';
+}
+
+function codePrefixRoot(code) {
+  if (!code) {
+    return '';
+  }
+  const dotIdx = code.indexOf('.');
+  return dotIdx > 0 ? code.slice(0, dotIdx).toLowerCase() : code.toLowerCase();
+}
+
+function matchesSectionSum(entries, idx) {
+  const entry = entries[idx];
+  const target = entry.statedTotal;
+  if (target === null) {
+    return false;
+  }
+
+  // Check contiguous direct budget lines directly above.
+  const above = [];
+  for (let j = idx - 1; j >= 0; j -= 1) {
+    const prev = entries[j];
+    if (prev.isHeading || prev.isSubtotal || prev.lineType === 'overhead' || prev.statedTotal === null) {
+      break;
+    }
+    if (above.length > 0) {
+      const ref = above[0];
+      if (ref.category && prev.category && prev.category.toLowerCase() !== ref.category.toLowerCase()) {
+        break;
+      }
+      const refRoot = codePrefixRoot(ref.code);
+      const prevRoot = codePrefixRoot(prev.code);
+      if (refRoot && prevRoot && ref.code.includes('.') && prev.code.includes('.') && refRoot !== prevRoot) {
+        break;
+      }
+    }
+    above.push(prev);
+  }
+  if (above.length > 0) {
+    const sumAbove = round2(above.reduce((s, l) => s + l.statedTotal, 0));
+    if (Math.abs(target - sumAbove) < TOLERANCE - EPS) {
+      return true;
+    }
+  }
+
+  // Check contiguous direct budget lines directly below.
+  const below = [];
+  for (let j = idx + 1; j < entries.length; j += 1) {
+    const next = entries[j];
+    if (next.isHeading || next.isSubtotal || next.lineType === 'overhead' || next.statedTotal === null) {
+      break;
+    }
+    if (below.length > 0) {
+      const ref = below[0];
+      if (ref.category && next.category && next.category.toLowerCase() !== ref.category.toLowerCase()) {
+        break;
+      }
+      const refRoot = codePrefixRoot(ref.code);
+      const nextRoot = codePrefixRoot(next.code);
+      if (refRoot && nextRoot && ref.code.includes('.') && next.code.includes('.') && refRoot !== nextRoot) {
+        break;
+      }
+    }
+    below.push(next);
+  }
+  if (below.length > 0) {
+    const sumBelow = round2(below.reduce((s, l) => s + l.statedTotal, 0));
+    if (Math.abs(target - sumBelow) < TOLERANCE - EPS) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function findSectionLinesForLabelSubtotal(sub, entries, idx, budgetLines) {
+  const labelText = [sub.description, sub.category, sub.code].filter(Boolean).join(' ');
+
+  if (/\bdirect\b/i.test(labelText)) {
+    return budgetLines.filter((l) => l.lineType === 'direct');
+  }
+
+  // Check if label references a category name present in the budget lines (e.g. "Total Staff").
+  const categories = new Set();
+  for (const line of budgetLines) {
+    if (line.category) {
+      categories.add(line.category);
+    }
+  }
+  const lowerLabel = labelText.toLowerCase();
+  const matchedCategories = [...categories].filter((cat) =>
+    lowerLabel.includes(cat.toLowerCase())
+  );
+  if (matchedCategories.length === 1) {
+    const targetCat = matchedCategories[0].toLowerCase();
+    return budgetLines.filter((l) => l.category.toLowerCase() === targetCat);
+  }
+
+  // Fall back to contiguous budget lines directly above, else directly below.
+  const above = [];
+  for (let j = idx - 1; j >= 0; j -= 1) {
+    const prev = entries[j];
+    if (prev.isHeading || prev.isSubtotal) {
+      break;
+    }
+    above.push(prev);
+  }
+  if (above.length > 0) {
+    return above;
+  }
+
+  const below = [];
+  for (let j = idx + 1; j < entries.length; j += 1) {
+    const next = entries[j];
+    if (next.isHeading || next.isSubtotal || next.lineType === 'overhead') {
+      break;
+    }
+    below.push(next);
+  }
+  return below;
 }
 
 export function runBudgetChecks({
@@ -166,13 +319,39 @@ export function runBudgetChecks({
   headerRowIndex = 0,
   mapping = {},
   config = {},
+  numberFormat = 'auto',
+  csvDelimiter = null,
   strings = en,
 } = {}) {
-  const currency = cleanText(config.currency || '').toUpperCase();
-  const grantCeiling = parseNumber(config.grantCeiling);
-  const overheadLimitPct = parseNumber(config.overheadLimitPct);
+  const detected =
+    numberFormat === 'auto'
+      ? detectNumberFormat(matrix, headerRowIndex, mapping, { csvDelimiter })
+      : { format: numberFormat, ambiguous: false, example: null };
+  const resolvedNumberFormat = detected.format;
 
-  const lines = [];
+  const currency = cleanText(config.currency || '').toUpperCase();
+  const ceilingParsed = parseRuleAmount(config.grantCeiling, resolvedNumberFormat);
+  const overheadParsed = parseRulePercent(config.overheadLimitPct, resolvedNumberFormat);
+
+  const configErrors = [];
+  if (!ceilingParsed.valid) {
+    configErrors.push({
+      field: 'grantCeiling',
+      message: t(strings, 'rules.errors.invalidCeiling'),
+    });
+  }
+  if (!overheadParsed.valid) {
+    configErrors.push({
+      field: 'overheadLimitPct',
+      message: t(strings, 'rules.errors.invalidOverheadLimit'),
+    });
+  }
+
+  const grantCeiling = ceilingParsed.valid ? ceilingParsed.value : null;
+  const overheadLimitPct = overheadParsed.valid ? overheadParsed.value : null;
+
+  // Pass 1: Read rows, detect grand totals, headings, and raw entries.
+  const entries = [];
   let grandTotalRow = null;
 
   for (let i = headerRowIndex + 1; i < matrix.length; i += 1) {
@@ -187,48 +366,35 @@ export function runBudgetChecks({
     const description = cleanText(getCell(row, mapping.description));
     const typeText = cleanText(getCell(row, mapping.type));
     const unit = cleanText(getCell(row, mapping.unit));
-    const quantity = parseNumber(getCell(row, mapping.quantity));
-    const months = parseNumber(getCell(row, mapping.months));
-    const unitCost = parseNumber(getCell(row, mapping.unitCost));
-    const statedTotal = parseNumber(getCell(row, mapping.total));
+    const quantity = parseNumber(getCell(row, mapping.quantity), resolvedNumberFormat);
+    const months = parseNumber(getCell(row, mapping.months), resolvedNumberFormat);
+    const percentCharged = parsePercentCharged(
+      getCell(row, mapping.percentCharged),
+      resolvedNumberFormat
+    );
+    const unitCost = parseNumber(getCell(row, mapping.unitCost), resolvedNumberFormat);
+    const statedTotal = parseNumber(getCell(row, mapping.total), resolvedNumberFormat);
 
     const textCells = row
       .map((cell) => cleanText(cell))
-      .filter((txt) => txt !== '' && parseNumber(txt) === null);
+      .filter((txt) => txt !== '' && parseNumber(txt, resolvedNumberFormat) === null);
 
-    const hasMathInputs =
-      quantity !== null || months !== null || unitCost !== null;
-
-    if (!hasMathInputs && isGrandTotalText(textCells, code)) {
+    // Fix 1: Grand total is checked BEFORE math inputs so a number in quantity or another
+    // column or "TOTAL" in the code column never turns a grand total row into a budget line.
+    if (isGrandTotalRow(textCells, code)) {
       grandTotalRow = {
         excelRow,
-        label: description || category || t(strings, 'results.grandTotalLabel'),
+        label: description || category || code || t(strings, 'results.grandTotalLabel'),
         statedTotal,
       };
       continue;
     }
 
-    if (!hasMathInputs && isSubtotalText(textCells, code, typeText)) {
-      continue;
-    }
+    const hasMathInputs = quantity !== null || months !== null || unitCost !== null;
+    const isHeading = !hasMathInputs && statedTotal === null;
+    const lineType = classifyLineType(typeText, description, category, code);
 
-    // Section headings with no numeric data in math or total columns are skipped.
-    if (!hasMathInputs && statedTotal === null) {
-      continue;
-    }
-
-    const monthsMapped = mapping.months !== null && mapping.months !== undefined;
-    const canRecalc =
-      quantity !== null && unitCost !== null && (months !== null || !monthsMapped);
-
-    const expectedTotal = canRecalc
-      ? round2(quantity * (months !== null ? months : 1) * unitCost)
-      : null;
-
-    const recalcTotal = expectedTotal !== null ? expectedTotal : (statedTotal ?? 0);
-    const lineType = classifyLineType(typeText, description, category);
-
-    lines.push({
+    entries.push({
       excelRow,
       code,
       category,
@@ -238,23 +404,109 @@ export function runBudgetChecks({
       unit,
       quantity,
       months,
+      percentCharged,
       unitCost,
       statedTotal,
+      textCells,
+      hasMathInputs,
+      isHeading,
+      isSubtotal: false,
+      subtotalKind: null,
+    });
+  }
+
+  // Pass 2: Identify section subtotal rows.
+  const allCodesLower = entries.map((e) => e.code.toLowerCase()).filter(Boolean);
+  const overheadEntryCount = entries.filter((e) => !e.isHeading && e.lineType === 'overhead').length;
+
+  for (const entry of entries) {
+    if (entry.isHeading || entry.hasMathInputs || entry.statedTotal === null) {
+      continue;
+    }
+
+    // Rule 2a: Parent code prefix (e.g. code "1" when "1.1" and "1.2" exist).
+    if (entry.code) {
+      const prefix = `${entry.code.toLowerCase()}.`;
+      if (allCodesLower.some((c) => c.startsWith(prefix))) {
+        entry.isSubtotal = true;
+        entry.subtotalKind = 'code_prefix';
+        continue;
+      }
+    }
+
+    // Rule 2b: Label starts with "Total" or contains "Subtotal".
+    const allowSubtotalLabel = entry.lineType !== 'overhead' || overheadEntryCount > 1;
+    if (allowSubtotalLabel && isSubtotalLabelText(entry.textCells)) {
+      entry.isSubtotal = true;
+      entry.subtotalKind = 'label';
+    }
+  }
+
+  // Rule 2c: Non-overhead summary row without unit/type/dotted code whose total equals
+  // the contiguous section lines directly above or below it.
+  for (let idx = 0; idx < entries.length; idx += 1) {
+    const entry = entries[idx];
+    if (
+      entry.isHeading ||
+      entry.isSubtotal ||
+      entry.hasMathInputs ||
+      entry.statedTotal === null ||
+      entry.lineType === 'overhead' ||
+      entry.unit !== '' ||
+      entry.typeText !== '' ||
+      entry.code.includes('.')
+    ) {
+      continue;
+    }
+    if (matchesSectionSum(entries, idx)) {
+      entry.isSubtotal = true;
+      entry.subtotalKind = 'sum_match';
+    }
+  }
+
+  const lines = [];
+  const subtotalEntries = [];
+
+  entries.forEach((entry, idx) => {
+    if (entry.isHeading) {
+      return;
+    }
+    if (entry.isSubtotal) {
+      subtotalEntries.push({ entry, idx });
+      return;
+    }
+
+    // Fix 4 & Fix 7: Blank months defaults to 1; optional % charged multiplies line math.
+    const canRecalc = entry.quantity !== null && entry.unitCost !== null;
+    const effectiveMonths = entry.months !== null ? entry.months : 1;
+    const effectivePercent = entry.percentCharged !== null ? entry.percentCharged : 1;
+    const expectedTotal = canRecalc
+      ? round2(entry.quantity * effectiveMonths * entry.unitCost * effectivePercent)
+      : null;
+    const recalcTotal = expectedTotal !== null ? expectedTotal : (entry.statedTotal ?? 0);
+
+    lines.push({
+      ...entry,
       canRecalc,
       expectedTotal,
       recalcTotal,
     });
-  }
+  });
 
   const fixFindings = [];
   const agreementFindings = [];
+  const notices = [];
 
-  // Check 1: Line math (quantity × months × unit cost vs stated total).
+  // Check 1: Line math (quantity × months × unit cost [× % charged] vs stated total).
   for (const line of lines) {
     if (!line.canRecalc) {
       continue;
     }
     const rowLabel = rowLabelForLine(line, strings);
+    const rowBadge = rowBadgeForLine(line, strings);
+    const actionKey =
+      line.percentCharged !== null ? 'checks.line_math.actionWithPercent' : 'checks.line_math.action';
+
     if (line.statedTotal === null) {
       if (Math.abs(line.expectedTotal) >= TOLERANCE - EPS) {
         fixFindings.push({
@@ -264,6 +516,7 @@ export function runBudgetChecks({
           excelRow: line.excelRow,
           code: line.code,
           rowLabel,
+          rowBadge,
           title: t(strings, 'checks.line_math.title'),
           amount: round2(Math.abs(line.expectedTotal)),
           expected: line.expectedTotal,
@@ -272,7 +525,7 @@ export function runBudgetChecks({
             rowLabel,
             expected: formatPlainNumber(line.expectedTotal),
           }),
-          action: t(strings, 'checks.line_math.action', {
+          action: t(strings, actionKey, {
             rowLabel,
             expected: formatPlainNumber(line.expectedTotal),
           }),
@@ -292,6 +545,7 @@ export function runBudgetChecks({
         excelRow: line.excelRow,
         code: line.code,
         rowLabel,
+        rowBadge,
         title: t(strings, 'checks.line_math.title'),
         amount: round2(Math.abs(diff)),
         diff,
@@ -303,9 +557,59 @@ export function runBudgetChecks({
           expected: formatPlainNumber(line.expectedTotal),
           stated: formatPlainNumber(line.statedTotal),
         }),
-        action: t(strings, 'checks.line_math.action', {
+        action: t(strings, actionKey, {
           rowLabel,
           expected: formatPlainNumber(line.expectedTotal),
+        }),
+      });
+    }
+  }
+
+  // Fix 2: Validate section subtotal rows (code_prefix and label subtotals).
+  for (const { entry: sub, idx } of subtotalEntries) {
+    if (sub.subtotalKind === 'sum_match') {
+      continue;
+    }
+    let sectionLines = [];
+    if (sub.subtotalKind === 'code_prefix') {
+      const prefix = `${sub.code.toLowerCase()}.`;
+      sectionLines = lines.filter((l) => l.code.toLowerCase().startsWith(prefix));
+    } else {
+      sectionLines = findSectionLinesForLabelSubtotal(sub, entries, idx, lines);
+    }
+    if (sectionLines.length === 0) {
+      continue;
+    }
+    const expectedSum = round2(sectionLines.reduce((s, l) => s + (l.statedTotal ?? 0), 0));
+    const diff = round2(sub.statedTotal - expectedSum);
+    if (Math.abs(diff) >= TOLERANCE - EPS) {
+      const rowLabel = sub.description || sub.code || t(strings, 'results.rowWord', { row: sub.excelRow });
+      const rowBadge = sub.code
+        ? t(strings, 'results.rowWithLine', { row: sub.excelRow, code: sub.code })
+        : t(strings, 'results.rowWord', { row: sub.excelRow });
+      const summaryKey =
+        diff > 0 ? 'checks.subtotal.summaryOver' : 'checks.subtotal.summaryUnder';
+      fixFindings.push({
+        id: `subtotal_${sub.excelRow}`,
+        check: 'subtotal',
+        group: 'fix',
+        excelRow: sub.excelRow,
+        code: sub.code,
+        rowLabel,
+        rowBadge,
+        title: t(strings, 'checks.subtotal.title'),
+        amount: round2(Math.abs(diff)),
+        diff,
+        expectedSum,
+        stated: sub.statedTotal,
+        summary: t(strings, summaryKey, {
+          rowLabel,
+          diff: formatPlainNumber(Math.abs(diff)),
+          sum: formatPlainNumber(expectedSum),
+        }),
+        action: t(strings, 'checks.subtotal.action', {
+          rowLabel,
+          sum: formatPlainNumber(expectedSum),
         }),
       });
     }
@@ -320,16 +624,18 @@ export function runBudgetChecks({
     if (Math.abs(diff) >= TOLERANCE - EPS) {
       const summaryKey =
         diff > 0 ? 'checks.grand_total.summaryOver' : 'checks.grand_total.summaryUnder';
+      const rowLabel = t(strings, 'results.rowWithLabel', {
+        row: grandTotalRow.excelRow,
+        label: t(strings, 'results.grandTotalLabel'),
+      });
       fixFindings.push({
         id: `grand_total_${grandTotalRow.excelRow}`,
         check: 'grand_total',
         group: 'fix',
         excelRow: grandTotalRow.excelRow,
         code: '',
-        rowLabel: t(strings, 'results.rowWithLabel', {
-          row: grandTotalRow.excelRow,
-          label: t(strings, 'results.grandTotalLabel'),
-        }),
+        rowLabel,
+        rowBadge: rowLabel,
         title: t(strings, 'checks.grand_total.title'),
         amount: round2(Math.abs(diff)),
         diff,
@@ -359,6 +665,17 @@ export function runBudgetChecks({
       ? round2(recalcDirect * (overheadLimitPct / 100))
       : null;
 
+  // Fix 3: Show a clear notice if an overhead limit is entered and no overhead line is found.
+  if (overheadLimitPct !== null && overheadLimitPct >= 0 && overheadLines.length === 0) {
+    notices.push({
+      id: 'no_overhead_line',
+      type: 'no_overhead_line',
+      message: t(strings, 'results.notices.noOverheadLine', {
+        pct: formatPlainNumber(overheadLimitPct),
+      }),
+    });
+  }
+
   // Check 3: Overhead charged vs allowed % of recalculated direct costs.
   if (allowedOverhead !== null && chargedOverhead > 0) {
     const overage = round2(chargedOverhead - allowedOverhead);
@@ -378,6 +695,10 @@ export function runBudgetChecks({
         overheadLines.length === 1
           ? rowLabelForLine(overheadLines[0], strings)
           : t(strings, 'results.overheadLinesLabel');
+      const rowBadge =
+        overheadLines.length === 1
+          ? rowBadgeForLine(overheadLines[0], strings)
+          : t(strings, 'results.overheadLinesLabel');
 
       fixFindings.push({
         id: 'overhead_limit',
@@ -386,6 +707,7 @@ export function runBudgetChecks({
         excelRow: overheadLines.length === 1 ? overheadLines[0].excelRow : null,
         code: overheadLines.length === 1 ? overheadLines[0].code : '',
         rowLabel,
+        rowBadge,
         title: t(strings, 'checks.overhead.title'),
         amount: overage,
         overage,
@@ -419,13 +741,15 @@ export function runBudgetChecks({
   if (grantCeiling !== null && grantCeiling > 0) {
     const overage = round2(recalcBudget - grantCeiling);
     if (overage >= TOLERANCE - EPS) {
+      const wholeLabel = t(strings, 'results.wholeBudgetLabel');
       fixFindings.push({
         id: 'grant_ceiling',
         check: 'ceiling',
         group: 'fix',
         excelRow: null,
         code: '',
-        rowLabel: t(strings, 'results.wholeBudgetLabel'),
+        rowLabel: wholeLabel,
+        rowBadge: wholeLabel,
         title: t(strings, 'checks.ceiling.title'),
         amount: overage,
         overage,
@@ -472,6 +796,7 @@ export function runBudgetChecks({
       excelRow: group[0].excelRow,
       code: group.map((l) => l.code).filter(Boolean).join(', '),
       rowLabel,
+      rowBadge: rowLabel,
       title: t(strings, 'checks.duplicate.title'),
       amount: Math.max(0, duplicateAmount),
       lines: group.map((l) => l.code || String(l.excelRow)),
@@ -493,6 +818,7 @@ export function runBudgetChecks({
       continue;
     }
     const rowLabel = rowLabelForLine(line, strings);
+    const rowBadge = rowBadgeForLine(line, strings);
     agreementFindings.push({
       id: `vague_${line.excelRow}`,
       check: 'vague',
@@ -500,6 +826,7 @@ export function runBudgetChecks({
       excelRow: line.excelRow,
       code: line.code,
       rowLabel,
+      rowBadge,
       title: t(strings, 'checks.vague.title'),
       amount: round2(Math.max(0, line.recalcTotal)),
       matchedTerm: match[0],
@@ -520,6 +847,7 @@ export function runBudgetChecks({
       continue;
     }
     const rowLabel = rowLabelForLine(line, strings);
+    const rowBadge = rowBadgeForLine(line, strings);
     agreementFindings.push({
       id: `cost_to_question_${line.excelRow}`,
       check: 'cost_to_question',
@@ -527,6 +855,7 @@ export function runBudgetChecks({
       excelRow: line.excelRow,
       code: line.code,
       rowLabel,
+      rowBadge,
       title: t(strings, 'checks.cost_to_question.title'),
       amount: round2(Math.max(0, line.recalcTotal)),
       matchedTerm: match[0],
@@ -545,6 +874,7 @@ export function runBudgetChecks({
       continue;
     }
     const rowLabel = rowLabelForLine(line, strings);
+    const rowBadge = rowBadgeForLine(line, strings);
     agreementFindings.push({
       id: `double_count_${line.excelRow}`,
       check: 'possible_double_count',
@@ -552,6 +882,7 @@ export function runBudgetChecks({
       excelRow: line.excelRow,
       code: line.code,
       rowLabel,
+      rowBadge,
       title: t(strings, 'checks.possible_double_count.title'),
       amount: round2(Math.max(0, line.recalcTotal)),
       matchedTerm: match[0],
@@ -583,5 +914,8 @@ export function runBudgetChecks({
     fixFindings,
     agreementFindings,
     findings,
+    notices,
+    configErrors,
+    numberFormat: resolvedNumberFormat,
   };
 }

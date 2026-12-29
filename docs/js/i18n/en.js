@@ -60,6 +60,12 @@ export const en = {
     notMatched: 'Not in file',
     columnOption: 'Column {col}: {label}',
     untitledColumn: '(blank header)',
+    numberFormatLabel: 'Number format',
+    numberFormatUnclear:
+      'The number format in this file is unclear (for example, “{example}” could mean {dotVal} or {commaVal}). Choose how numbers are written in your file:',
+    numberFormatPromptOption: 'Choose number format…',
+    numberFormatDot: '1,500.50 (dot for decimals)',
+    numberFormatComma: '1.500,50 (comma for decimals)',
     fields: {
       code: 'Code',
       category: 'Category',
@@ -68,15 +74,19 @@ export const en = {
       unit: 'Unit',
       quantity: 'Quantity',
       months: 'Months',
+      percentCharged: '% charged (optional)',
       unitCost: 'Unit cost',
       total: 'Total',
     },
     hints: {
       type: 'Rows labeled overhead, indirect, or ICR are treated as overhead.',
-      months: 'Leave unmapped if your costs are already total units × unit cost.',
+      months: 'Blank months on a line with quantity and unit cost are treated as 1.',
+      percentCharged: 'Optional level of effort (LOE or % of time). Accepts 0.5, 50, or 50%.',
     },
     validationNeedTotalOrMath:
       'Match at least the Total column, or both Quantity and Unit cost, to run the checks.',
+    validationNeedNumberFormat:
+      'Please choose the number format used in your file before running the check.',
   },
 
   rules: {
@@ -85,9 +95,15 @@ export const en = {
     ceilingLabel: 'Grant ceiling',
     ceilingPlaceholder: 'e.g. 110000',
     overheadLimitLabel: 'Max donor overhead % on direct costs',
-    overheadLimitPlaceholder: 'e.g. 10',
-    overheadLimitHint: 'Percentage applied to recalculated direct costs (for example, enter 10 for 10%).',
+    overheadLimitPlaceholder: 'e.g. 10 or 10%',
+    overheadLimitHint: 'Percentage applied to recalculated direct costs (for example, enter 10 or 10%).',
     runButton: 'Run budget check',
+    errors: {
+      invalidCeiling:
+        'Could not read the grant ceiling. Enter a positive number such as 110,000, or leave it blank.',
+      invalidOverheadLimit:
+        'Could not read the overhead limit. Enter a percentage between 0 and 100 (such as 10 or 10%), or leave it blank.',
+    },
   },
 
   results: {
@@ -102,16 +118,20 @@ export const en = {
       notSet: 'Not set',
       allowedOverheadNote: 'Overhead limit on direct costs: {amount}',
     },
+    notices: {
+      noOverheadLine:
+        'You entered an overhead limit of {pct}%, but no overhead line was found in this budget. If your budget includes overhead, match the Type column or label the line clearly (for example, “Overhead” or “Indirect costs”).',
+    },
     countTotal: '{count} findings to review',
     countTotalOne: '1 finding to review',
     countTotalZero: '0 findings in the math and wording checks',
-    noFindingsFix: 'No math, overhead, or ceiling differences of 1 or more were found.',
+    noFindingsFix: 'No math, subtotal, grand total, overhead, or ceiling differences of 1 or more were found.',
     noFindingsAgreement: 'No duplicate, vague, questionable, or double-count lines were found.',
     noFindingsBanner:
       'No issues of 1 currency unit or more were flagged in these 8 checks. Still verify every line against your signed grant agreement.',
     groups: {
       fixTitle: 'Fix',
-      fixSubtitle: 'Math, grand total, overhead cap, and grant ceiling checks.',
+      fixSubtitle: 'Math, subtotals, grand total, overhead cap, and grant ceiling checks.',
       agreementTitle: 'Check with your agreement',
       agreementSubtitle: 'Duplicate lines, vague wording, costs to question, and possible double counts.',
     },
@@ -127,6 +147,7 @@ export const en = {
     lineWordPlural: 'Lines {codes}',
     rowWord: 'Row {row}',
     rowWithLabel: 'Row {row} ({label})',
+    rowWithLine: 'Row {row} · Line {code}',
     grandTotalLabel: 'Grand total',
     overheadLinesLabel: 'Overhead lines',
     wholeBudgetLabel: 'Whole budget',
@@ -142,6 +163,15 @@ export const en = {
       summaryMissing: '{rowLabel} is missing a stated total (should be {expected}).',
       action:
         'Check quantity × months × unit cost for {rowLabel} and update the total to {expected}.',
+      actionWithPercent:
+        'Check quantity × months × unit cost × % charged for {rowLabel} and update the total to {expected}.',
+    },
+    subtotal: {
+      title: 'Section subtotal',
+      summaryOver: '{rowLabel} is {diff} more than its section lines ({sum}).',
+      summaryUnder: '{rowLabel} is {diff} less than its section lines ({sum}).',
+      action:
+        'Update the subtotal formula on {rowLabel} so it sums its section lines to {sum}.',
     },
     grand_total: {
       title: 'Grand total',
@@ -210,9 +240,10 @@ export const en = {
       ['type', 'Enter direct or overhead.'],
       ['unit', 'Unit of measure such as person, set, event, vehicle, or month.'],
       ['quantity', 'Number of units (numbers only, decimals allowed such as 0.5).'],
-      ['months', 'Number of months or periods (use 1 for one-time costs).'],
+      ['months', 'Number of months or periods (blank defaults to 1 when quantity and unit cost are entered).'],
+      ['% charged (optional)', 'Optional level of effort / LOE / % of time (for example 0.5, 50, or 50%).'],
       ['unit cost', 'Cost per unit for one month or period.'],
-      ['total', 'Line total (quantity × months × unit cost).'],
+      ['total', 'Line total (quantity × months × unit cost, multiplied by % charged if used).'],
     ],
     findingsFilename: 'donor-budget-findings.xlsx',
     findingsSheet: 'Findings',
@@ -243,6 +274,7 @@ export const en = {
       fixCount: 'Fix findings',
       agreementCount: 'Check with your agreement findings',
       totalFindings: 'Total findings',
+      notices: 'Notice',
       disclaimer: 'Note',
     },
   },
