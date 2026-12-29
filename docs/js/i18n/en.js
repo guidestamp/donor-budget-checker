@@ -84,7 +84,9 @@ export const en = {
       percentCharged: 'Optional level of effort (LOE or % of time). Accepts 0.5, 50, or 50%.',
     },
     validationNeedTotalOrMath:
-      'Match at least the Total column, or both Quantity and Unit cost, to run the checks.',
+      'Check the header row and the column matches: match at least the Total column, or both Quantity and Unit cost, to run the checks.',
+    validationNoLinesRead:
+      'No budget amounts above zero could be read. Check the header row and the column matches, then run the check again.',
     validationNeedNumberFormat:
       'Please choose the number format used in your file before running the check.',
   },
@@ -121,6 +123,12 @@ export const en = {
     notices: {
       noOverheadLine:
         'You entered an overhead limit of {pct}%, but no overhead line was found in this budget. If your budget includes overhead, match the Type column or label the line clearly (for example, “Overhead” or “Indirect costs”).',
+      noGrandTotal:
+        'No grand total row was found, so the grand total check was skipped.',
+      rowBelowGrandTotal:
+        'Row {row} is below the grand total and was not counted as a budget line.',
+      rowsBelowGrandTotal:
+        'Rows {rows} are below the grand total and were not counted as budget lines.',
     },
     countTotal: '{count} findings to review',
     countTotalOne: '1 finding to review',

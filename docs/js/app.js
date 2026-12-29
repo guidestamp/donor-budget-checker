@@ -495,6 +495,13 @@ function executeChecks({ scrollToResults = true } = {}) {
     return;
   }
 
+  if (result.mappingError) {
+    clearResults();
+    showMappingError(result.mappingError);
+    el.mappingError.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return;
+  }
+
   state.lastResult = result;
   renderResults(result);
 
@@ -519,7 +526,10 @@ function activateLoadedSheets({ filename, sheets, defaultSheetIndex, isSample })
 
   const matrix = getActiveMatrix();
   state.headerRowIndex = detectHeaderRow(matrix);
-  state.mapping = guessColumnMapping(matrix[state.headerRowIndex] || []);
+  state.mapping = guessColumnMapping(matrix[state.headerRowIndex] || [], {
+    matrix,
+    headerRowIndex: state.headerRowIndex,
+  });
 
   clearUploadError();
   clearMappingError();
@@ -649,7 +659,10 @@ function bindEvents() {
     state.activeSheetIndex = Number(el.sheetSelect.value) || 0;
     const matrix = getActiveMatrix();
     state.headerRowIndex = detectHeaderRow(matrix);
-    state.mapping = guessColumnMapping(matrix[state.headerRowIndex] || []);
+    state.mapping = guessColumnMapping(matrix[state.headerRowIndex] || [], {
+      matrix,
+      headerRowIndex: state.headerRowIndex,
+    });
     updateFileStatus();
     renderHeaderRowSelector();
     renderMappingControls();
@@ -661,7 +674,10 @@ function bindEvents() {
   el.headerRowSelect.addEventListener('change', () => {
     state.headerRowIndex = Number(el.headerRowSelect.value) || 0;
     const matrix = getActiveMatrix();
-    state.mapping = guessColumnMapping(matrix[state.headerRowIndex] || []);
+    state.mapping = guessColumnMapping(matrix[state.headerRowIndex] || [], {
+      matrix,
+      headerRowIndex: state.headerRowIndex,
+    });
     renderMappingControls();
     updateNumberFormatPrompt();
     clearMappingError();

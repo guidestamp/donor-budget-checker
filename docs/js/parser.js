@@ -40,6 +40,7 @@ const FIELD_SYNONYMS = {
   ],
   description: [
     'description',
+    'budget line description',
     'item',
     'item description',
     'line description',
@@ -75,6 +76,10 @@ const FIELD_SYNONYMS = {
   quantity: [
     'quantity',
     'qty',
+    '# of units',
+    '# units',
+    'no units',
+    'unit quantity',
     'no of units',
     'number of units',
     'count',
@@ -88,6 +93,8 @@ const FIELD_SYNONYMS = {
     'months',
     'month',
     'duration',
+    'duration recurrence',
+    'recurrence',
     'periods',
     'period',
     'no of months',
@@ -724,6 +731,74 @@ export function worksheetToMatrix(ws, XLSX) {
   return matrix;
 }
 
+const NUMERIC_TARGET_FIELDS = new Set([
+  'quantity',
+  'months',
+  'percentCharged',
+  'unitCost',
+  'total',
+]);
+
+function analyzeColumnCells(matrix, headerRowIndex, colCount) {
+  const stats = Array.from({ length: colCount }, () => ({
+    textCount: 0,
+    numberCount: 0,
+    mostlyText: false,
+  }));
+
+  if (!Array.isArray(matrix) || headerRowIndex + 1 >= matrix.length) {
+    return stats;
+  }
+
+  const endRow = Math.min(matrix.length, headerRowIndex + 101);
+  for (let r = headerRowIndex + 1; r < endRow; r += 1) {
+    const row = matrix[r];
+    if (!Array.isArray(row)) {
+      continue;
+    }
+    for (let col = 0; col < colCount; col += 1) {
+      const raw = col < row.length ? row[col] : '';
+      if (raw === null || raw === undefined || typeof raw === 'boolean') {
+        continue;
+      }
+      if (typeof raw === 'number') {
+        if (Number.isFinite(raw)) {
+          stats[col].numberCount += 1;
+        }
+        continue;
+      }
+      const trimmed = String(raw).trim();
+      if (
+        trimmed === '' ||
+        /^[-–—]+$/.test(trimmed) ||
+        /^(n\/?a|none|null|tbd|nil)$/i.test(trimmed)
+      ) {
+        continue;
+      }
+
+      const isPctLiteral = /^[+-]?\s*\d[\d.,\s]*%\s*$/.test(trimmed);
+      const isNumberCell = isPctLiteral
+        ? parsePercentCharged(trimmed, 'auto') !== null ||
+          parsePercentCharged(trimmed, 'comma-decimal') !== null
+        : !/[a-z]/.test(trimmed) &&
+          (parseNumber(trimmed, 'auto') !== null ||
+            parseNumber(trimmed, 'dot-decimal') !== null ||
+            parseNumber(trimmed, 'comma-decimal') !== null);
+
+      if (isNumberCell) {
+        stats[col].numberCount += 1;
+      } else {
+        stats[col].textCount += 1;
+      }
+    }
+  }
+
+  for (const s of stats) {
+    s.mostlyText = s.textCount > s.numberCount;
+  }
+  return stats;
+}
+
 function synonymScore(headerText, field) {
   const norm = normalizeHeader(headerText);
   if (!norm) {
@@ -733,13 +808,20 @@ function synonymScore(headerText, field) {
   const looksLikePercentField = /%|percent|pct|loe|effort|allocation|charged/.test(norm);
 
   // Disambiguate overlapping terms cleanly.
-  if (field === 'unit' && /\b(cost|price|rate|amount|value)\b/.test(norm)) {
+  if (
+    field === 'unit' &&
+    (/\b(costs?|prices?|rates?|amounts?|values?)\b/.test(norm) ||
+      /(?:^|\s)#|\b(qty|quantity|qnty|number|num|no|count)\b/.test(norm))
+  ) {
     return 0;
   }
   if (field === 'total' && /\b(unit|per unit)\b/.test(norm)) {
     return 0;
   }
-  if (field === 'category' && /\btype\b/.test(norm)) {
+  if (
+    field === 'category' &&
+    (/\btype\b/.test(norm) || /\b(description|desc|item|details|narrative|particulars)\b/.test(norm))
+  ) {
     return 0;
   }
   if (field === 'description' && /\b(code|ref|id)\b/.test(norm) && !/\bdesc/.test(norm)) {
@@ -772,11 +854,22 @@ function synonymScore(headerText, field) {
   return best;
 }
 
-export function guessColumnMapping(headerRow = []) {
+export function guessColumnMapping(headerRow = [], { matrix = null, headerRowIndex = 0 } = {}) {
   const mapping = {};
   for (const field of TARGET_FIELDS) {
     mapping[field] = null;
   }
+
+  const colCount = Math.max(
+    headerRow.length,
+    Array.isArray(matrix)
+      ? matrix.reduce((max, r) => (Array.isArray(r) ? Math.max(max, r.length) : max), 0)
+      : 0
+  );
+  const colStats =
+    Array.isArray(matrix) && matrix.length > headerRowIndex + 1
+      ? analyzeColumnCells(matrix, headerRowIndex, colCount)
+      : null;
 
   const candidates = [];
   for (let col = 0; col < headerRow.length; col += 1) {
@@ -785,6 +878,9 @@ export function guessColumnMapping(headerRow = []) {
       continue;
     }
     for (const field of TARGET_FIELDS) {
+      if (colStats && colStats[col]?.mostlyText && NUMERIC_TARGET_FIELDS.has(field)) {
+        continue;
+      }
       const score = synonymScore(rawHeader, field);
       if (score >= 55) {
         candidates.push({ field, col, score });
@@ -812,20 +908,33 @@ export function guessColumnMapping(headerRow = []) {
     usedCols.add(candidate.col);
   }
 
+  if (mapping.description === null && colStats) {
+    for (let col = 0; col < colCount; col += 1) {
+      if (!usedCols.has(col) && colStats[col].mostlyText) {
+        mapping.description = col;
+        usedCols.add(col);
+        break;
+      }
+    }
+  }
+
   return mapping;
 }
 
-function scoreHeaderCandidate(row) {
+function scoreHeaderCandidate(row, matrix = null, rowIndex = 0) {
   if (!Array.isArray(row)) {
     return -1;
   }
-  const mapping = guessColumnMapping(row);
+  const mapping = guessColumnMapping(row, { matrix, headerRowIndex: rowIndex });
   let matchedCount = 0;
   let score = 0;
   for (const field of TARGET_FIELDS) {
     if (mapping[field] !== null) {
-      matchedCount += 1;
-      score += synonymScore(row[mapping[field]], field);
+      const synScore = synonymScore(row[mapping[field]], field);
+      if (synScore > 0) {
+        matchedCount += 1;
+        score += synScore;
+      }
     }
   }
 
@@ -854,7 +963,7 @@ export function detectHeaderRow(matrix = []) {
   let bestScore = -Infinity;
 
   for (let i = 0; i < limit; i += 1) {
-    const score = scoreHeaderCandidate(matrix[i]);
+    const score = scoreHeaderCandidate(matrix[i], matrix, i);
     if (score > bestScore) {
       bestScore = score;
       bestIndex = i;
@@ -908,7 +1017,7 @@ export function parseSpreadsheetInput({ name = '', arrayBuffer = null, text = nu
       continue;
     }
     const hdrIdx = detectHeaderRow(matrix);
-    const score = scoreHeaderCandidate(matrix[hdrIdx]);
+    const score = scoreHeaderCandidate(matrix[hdrIdx], matrix, hdrIdx);
     if (score > bestScore) {
       bestScore = score;
       bestIdx = i;

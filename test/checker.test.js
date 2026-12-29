@@ -5,7 +5,7 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import XLSX, { version as xlsxVersion } from 'xlsx';
 
-import { runBudgetChecks } from '../docs/js/checker.js';
+import { runBudgetChecks, stripLeadingNumbering } from '../docs/js/checker.js';
 import {
   buildBlankTemplateWorkbook,
   buildFindingsWorkbook,
@@ -50,7 +50,7 @@ function makeBaseRows() {
 
 function runFromMatrix(matrix, config = SAMPLE_CONFIG, extra = {}) {
   const headerRowIndex = detectHeaderRow(matrix);
-  const mapping = guessColumnMapping(matrix[headerRowIndex]);
+  const mapping = guessColumnMapping(matrix[headerRowIndex], { matrix, headerRowIndex });
   return runBudgetChecks({ matrix, headerRowIndex, mapping, config, strings: en, ...extra });
 }
 
@@ -897,5 +897,160 @@ describe('Donor Budget Checker', () => {
       assert.equal(result.summary.grantCeiling, 50000, `Expected ceiling 50000 for "${ceiling}"`);
       assert.equal(result.summary.recalcDirect, 18006);
     }
+  });
+
+  // === New Tests S–W (Round 4: donor-style layouts) ===
+  it('Test S: EU layout (overhead limit 7) gives 0 findings, direct 36,000, overhead 2,520, and flags 38,620 as +100 grand total', () => {
+    const rows = [
+      ['Costs', 'Unit', '# of units', 'Unit value (in EUR)', 'Total Cost (in EUR)'],
+      ['1. Human Resources', '', '', '', ''],
+      ['1.1 Project manager', 'Per month', 12, 2000, 24000],
+      ['1.2 Accountant', 'Per month', 12, 1000, 12000],
+      ['Subtotal Human Resources', '', '', '', 36000],
+      ['7. Subtotal direct eligible costs', '', '', '', 36000],
+      ['8. Indirect costs (maximum 7% of 7)', '', '', '', 2520],
+      ['9. Total eligible costs', '', '', '', 38520],
+    ];
+    const config = { currency: 'EUR', grantCeiling: 50000, overheadLimitPct: 7 };
+    const result = runFromMatrix(rows, config);
+
+    assert.equal(result.mappingError, null);
+    assert.equal(result.hasResults, true);
+    assert.equal(result.findings.length, 0);
+    assert.equal(result.summary.recalcDirect, 36000);
+    assert.equal(result.summary.chargedOverhead, 2520);
+    assert.equal(result.summary.statedGrandTotal, 38520);
+
+    const offRows = structuredClone(rows);
+    offRows[7][4] = 38620;
+    const offResult = runFromMatrix(offRows, config);
+    assert.equal(offResult.findings.length, 1);
+    assert.equal(offResult.findings[0].check, 'grand_total');
+    assert.equal(offResult.findings[0].amount, 100);
+    assert.match(offResult.findings[0].summary, /100/);
+    assert.match(offResult.findings[0].summary, /38,520/);
+  });
+
+  it('Test T: USAID layout (overhead limit 10) gives 0 findings and grand total 26,400', () => {
+    const rows = [
+      ['Line Item', 'Unit', 'Rate', 'Quantity', 'Total'],
+      ['Project manager', 'month', 2000, 12, 24000],
+      ['Total Direct Costs', '', '', '', 24000],
+      ['NICRA 10%', '', '', '', 2400],
+      ['Total Estimated Cost', '', '', '', 26400],
+    ];
+    const result = runFromMatrix(rows, {
+      currency: 'USD',
+      grantCeiling: 50000,
+      overheadLimitPct: 10,
+    });
+
+    assert.equal(result.mappingError, null);
+    assert.equal(result.hasResults, true);
+    assert.equal(result.findings.length, 0);
+    assert.equal(result.summary.recalcDirect, 24000);
+    assert.equal(result.summary.chargedOverhead, 2400);
+    assert.equal(result.summary.statedGrandTotal, 26400);
+  });
+
+  it('Test U: UN pooled fund layout (overhead limit 7) skips rate row and gives 0 findings, direct 30,000, overhead 2,100', () => {
+    const rows = [
+      ['Code', 'Budget Line Description', 'Unit Quantity', 'Unit Cost', 'Duration Recurrence', '% charged', 'Total Cost'],
+      ['1.1', 'Project Manager', 1, 2000, 12, 100, 24000],
+      ['1.2', 'Finance Officer', 1, 1000, 12, 50, 6000],
+      ['', 'Section Total', '', '', '', '', 30000],
+      ['', 'SubTotal', '', '', '', '', 30000],
+      ['', 'PSC Cost Percent', '', '', '', '', 7],
+      ['', 'PSC Amount', '', '', '', '', 2100],
+      ['', 'Total Cost', '', '', '', '', 32100],
+    ];
+    const result = runFromMatrix(rows, {
+      currency: 'USD',
+      grantCeiling: 50000,
+      overheadLimitPct: 7,
+    });
+
+    assert.equal(result.mappingError, null);
+    assert.equal(result.hasResults, true);
+    assert.equal(result.findings.length, 0);
+    assert.equal(result.summary.recalcDirect, 30000);
+    assert.equal(result.summary.chargedOverhead, 2100);
+    assert.equal(result.summary.statedGrandTotal, 32100);
+  });
+
+  it('Test V: Row below grand total (Total NGO contribution 200) is excluded with a notice for row 4', () => {
+    const rows = [
+      ['Description', 'Amount'],
+      ['Rent', 1000],
+      ['Total', 1000],
+      ['Total NGO contribution', 200],
+    ];
+    const result = runFromMatrix(rows, {
+      currency: 'USD',
+      grantCeiling: 50000,
+      overheadLimitPct: '',
+    });
+
+    assert.equal(result.mappingError, null);
+    assert.equal(result.hasResults, true);
+    assert.equal(result.findings.length, 0);
+    assert.equal(result.summary.recalcDirect, 1000);
+    assert.ok(
+      result.notices.some((n) => n.type === 'rows_below_grand_total' && /\b4\b/.test(n.message)),
+      `Expected notice mentioning row 4, got ${JSON.stringify(result.notices)}`
+    );
+  });
+
+  it('Test W: Blank amounts show no results and return the header/column error', () => {
+    const rows = [
+      ['Description', 'Amount'],
+      ['Rent', ''],
+      ['Utilities', ''],
+    ];
+    const result = runFromMatrix(rows, {
+      currency: 'USD',
+      grantCeiling: 50000,
+      overheadLimitPct: '',
+    });
+
+    assert.equal(result.hasResults, false);
+    assert.ok(result.mappingError, 'Expected blocking mappingError');
+    assert.equal(result.findings.length, 0);
+    assert.equal(result.notices.length, 0);
+    assert.match(result.mappingError, /header row/i);
+    assert.match(result.mappingError, /column/i);
+  });
+
+  it('Fixes 1, 2 & 6: Strips leading numbering, matches # units / no units, and warns when grand total is missing', () => {
+    assert.equal(stripLeadingNumbering('9. Total eligible costs'), 'Total eligible costs');
+    assert.equal(stripLeadingNumbering('7. Subtotal direct costs'), 'Subtotal direct costs');
+    assert.equal(stripLeadingNumbering('A) Total'), 'Total');
+    assert.equal(stripLeadingNumbering('1.1 Project manager'), 'Project manager');
+    assert.equal(stripLeadingNumbering('10% Overhead'), '10% Overhead');
+    assert.equal(stripLeadingNumbering('A laptop'), 'A laptop');
+
+    const synUnits1 = guessColumnMapping(['Item', '# units', 'Unit price', 'Total']);
+    assert.equal(synUnits1.quantity, 1);
+    assert.equal(synUnits1.unit, null);
+
+    const synUnits2 = guessColumnMapping(['Item', 'no units', 'Unit price', 'Total']);
+    assert.equal(synUnits2.quantity, 1);
+    assert.equal(synUnits2.unit, null);
+
+    const noGrand = [
+      ['Description', 'Amount'],
+      ['Rent', 1000],
+      ['Utilities', 500],
+    ];
+    const noGrandResult = runFromMatrix(noGrand, {
+      currency: 'USD',
+      grantCeiling: 50000,
+      overheadLimitPct: '',
+    });
+    assert.equal(noGrandResult.hasResults, true);
+    assert.ok(
+      noGrandResult.notices.some((n) => n.type === 'no_grand_total'),
+      `Expected no_grand_total notice, got ${JSON.stringify(noGrandResult.notices)}`
+    );
   });
 });
