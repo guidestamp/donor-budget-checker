@@ -18,9 +18,13 @@ import {
   detectNumberFormat,
   guessColumnMapping,
   MAX_FILE_BYTES,
+  normalizeArabicDigits,
+  normalizeArabicText,
   parseCsvText,
   parseNumber,
   parsePercentCharged,
+  parseRuleAmount,
+  parseRulePercent,
   parseSpreadsheetInput,
   validateFile,
 } from '../docs/js/parser.js';
@@ -1236,5 +1240,353 @@ describe('Donor Budget Checker', () => {
 
     assert.match(css, /:root\[dir='rtl'\]/);
     assert.doesNotMatch(css, /fonts\.googleapis\.com/i);
+  });
+
+  // === Task 2: Arabic budget reading ===
+  it('reads an Arabic budget CSV, guesses columns, and reports the exact 5 expected findings', () => {
+    const csv = [
+      'الرمز,الوصف,الكمية,الأشهر,تكلفة الوحدة,الإجمالي',
+      '1.1,مدير المشروع,1,12,2000,24000',
+      '1.2,محاسب,1,12,1000,12500',
+      '2.1,نفقات متنوعة,1,1,4000,4000',
+      '3.1,تكاليف غير مباشرة,,,,6000',
+      ',الإجمالي العام,,,,47000',
+    ].join('\n');
+
+    const config = { currency: 'USD', grantCeiling: 40000, overheadLimitPct: 10 };
+    const parsed = parseSpreadsheetInput({ name: 'arabic.csv', text: csv }, XLSX);
+    const matrix = parsed.sheets[parsed.defaultSheetIndex].matrix;
+    const headerRowIndex = detectHeaderRow(matrix);
+    const mapping = guessColumnMapping(matrix[headerRowIndex], { matrix, headerRowIndex });
+
+    assert.equal(headerRowIndex, 0);
+    assert.equal(mapping.code, 0);
+    assert.equal(mapping.description, 1);
+    assert.equal(mapping.quantity, 2);
+    assert.equal(mapping.months, 3);
+    assert.equal(mapping.unitCost, 4);
+    assert.equal(mapping.total, 5);
+
+    const result = runBudgetChecks({ matrix, headerRowIndex, mapping, config, strings: en });
+
+    assert.equal(result.mappingError, null);
+    assert.equal(result.notices.length, 0);
+    assert.equal(result.summary.recalcDirect, 40000);
+    assert.equal(result.summary.chargedOverhead, 6000);
+    assert.equal(result.summary.allowedOverhead, 4000);
+    assert.equal(result.summary.recalcBudget, 46000);
+    assert.equal(result.summary.sumStatedLines, 46500);
+    assert.equal(result.summary.statedGrandTotal, 47000);
+
+    assert.equal(result.findings.length, 5);
+    assert.equal(result.fixFindings.length, 4);
+    assert.equal(result.agreementFindings.length, 1);
+
+    const [f1, f2, f3, f4] = result.fixFindings;
+    const [a1] = result.agreementFindings;
+
+    assert.equal(f1.check, 'line_math');
+    assert.equal(f1.code, '1.2');
+    assert.equal(f1.amount, 500);
+    assert.equal(f1.expected, 12000);
+    assert.equal(f1.stated, 12500);
+    assert.match(f1.summary, /Line 1\.2 is 500 too high/);
+
+    assert.equal(f2.check, 'grand_total');
+    assert.equal(f2.amount, 500);
+    assert.equal(f2.sumStatedLines, 46500);
+    assert.equal(f2.statedGrandTotal, 47000);
+    assert.match(f2.summary, /500 more than its lines \(46,500\)/);
+
+    assert.equal(f3.check, 'overhead');
+    assert.equal(f3.amount, 2000);
+    assert.equal(f3.allowedOverhead, 4000);
+    assert.equal(f3.chargedOverhead, 6000);
+    assert.equal(f3.looksLikeWholeBudget, false);
+    assert.match(f3.summary, /2,000 over the limit of 4,000/);
+
+    assert.equal(f4.check, 'ceiling');
+    assert.equal(f4.amount, 6000);
+    assert.equal(f4.recalcBudget, 46000);
+    assert.equal(f4.ceiling, 40000);
+    assert.match(f4.summary, /budget of 46,000 is 6,000 over the ceiling/);
+
+    assert.equal(a1.check, 'vague');
+    assert.equal(a1.code, '2.1');
+    assert.equal(a1.amount, 4000);
+    assert.equal(a1.matchedTerm, 'متنوعة');
+    assert.match(a1.summary, /Line 2\.1 is vague/);
+
+    // Same findings with Arabic UI strings (Western digits in output).
+    const arUiResult = runBudgetChecks({ matrix, headerRowIndex, mapping, config, strings: ar });
+    assert.deepEqual(arUiResult.summary, result.summary);
+    assert.equal(arUiResult.findings.length, 5);
+    for (const item of arUiResult.findings) {
+      assert.doesNotMatch(item.summary, /[٠-٩٪]/);
+    }
+  });
+
+  it('produces the exact same result when every number in the Arabic CSV uses Arabic-Indic digits', () => {
+    const westernCsv = [
+      'الرمز,الوصف,الكمية,الأشهر,تكلفة الوحدة,الإجمالي',
+      '1.1,مدير المشروع,1,12,2000,24000',
+      '1.2,محاسب,1,12,1000,12500',
+      '2.1,نفقات متنوعة,1,1,4000,4000',
+      '3.1,تكاليف غير مباشرة,,,,6000',
+      ',الإجمالي العام,,,,47000',
+    ].join('\n');
+
+    const indicCsv = westernCsv.replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);
+    assert.match(indicCsv, /[٠-٩]/);
+    assert.doesNotMatch(indicCsv, /[0-9]/);
+
+    const parsedWestern = parseSpreadsheetInput({ name: 'arabic-w.csv', text: westernCsv }, XLSX);
+    const parsedIndic = parseSpreadsheetInput({ name: 'arabic-i.csv', text: indicCsv }, XLSX);
+
+    const westernResult = runFromMatrix(parsedWestern.sheets[0].matrix, {
+      currency: 'USD',
+      grantCeiling: 40000,
+      overheadLimitPct: 10,
+    });
+    const indicResult = runFromMatrix(parsedIndic.sheets[0].matrix, {
+      currency: 'USD',
+      grantCeiling: '٤٠٠٠٠',
+      overheadLimitPct: '١٠٪',
+    });
+
+    assert.deepEqual(indicResult.summary, westernResult.summary);
+    assert.deepEqual(indicResult.findings, westernResult.findings);
+    assert.deepEqual(indicResult.notices, westernResult.notices);
+    assert.equal(indicResult.findings.length, 5);
+
+    // Verify Arabic-Indic decimal and thousands separators with the same CSV.
+    const indicSepCsv = [
+      'الرمز,الوصف,الكمية,الأشهر,تكلفة الوحدة,الإجمالي',
+      '١٫١,مدير المشروع,١,١٢,٢٬٠٠٠,٢٤٬٠٠٠',
+      '١٫٢,محاسب,١,١٢,١٬٠٠٠,١٢٬٥٠٠',
+      '٢٫١,نفقات متنوعة,١,١,٤٬٠٠٠,٤٬٠٠٠',
+      '٣٫١,تكاليف غير مباشرة,,,,٦٬٠٠٠',
+      ',الإجمالي العام,,,,٤٧٬٠٠٠',
+    ].join('\n');
+    const parsedIndicSep = parseSpreadsheetInput({ name: 'arabic-sep.csv', text: indicSepCsv }, XLSX);
+    const indicSepResult = runFromMatrix(parsedIndicSep.sheets[0].matrix, {
+      currency: 'USD',
+      grantCeiling: '٤٠٬٠٠٠',
+      overheadLimitPct: '١٠',
+    });
+    assert.deepEqual(indicSepResult.summary, westernResult.summary);
+    assert.deepEqual(indicSepResult.findings, westernResult.findings);
+  });
+
+  it('normalizes Arabic text and parses Arabic-Indic numbers, decimals, and thousands separators', () => {
+    // Diacritics, tatweel, alef variants, word-final ة/ه, ى/ي, leading ال.
+    assert.equal(normalizeArabicText('الإِجْمَـالِيّ العَامُ'), 'اجمالي عام');
+    assert.equal(normalizeArabicText('اجمالي عام'), 'اجمالي عام');
+    assert.equal(normalizeArabicText('أخرى'), normalizeArabicText('اخري'));
+    assert.equal(normalizeArabicText('الأخرى'), normalizeArabicText('اخري'));
+    assert.equal(normalizeArabicText('متنوّعة'), normalizeArabicText('متنوعه'));
+    assert.equal(normalizeArabicText('المباشرة'), normalizeArabicText('مباشره'));
+    assert.equal(normalizeArabicText('مصاريف إدارية'), normalizeArabicText('مصاريف اداريه'));
+    assert.equal(normalizeArabicText('الأشهر'), 'اشهر');
+    assert.equal(normalizeArabicText('إلى'), 'الي'); // Short word starting with ال is preserved.
+    assert.equal(normalizeArabicText('ديون معدومة'), normalizeArabicText('الديون المعدومه'));
+
+    // Digits, Arabic decimal ٫, Arabic thousands ٬, Arabic percent ٪.
+    assert.equal(normalizeArabicDigits('١٬٥٠٠٫٥٠'), '1,500.50');
+    assert.equal(parseNumber('١٬٥٠٠٫٥٠'), 1500.5);
+    assert.equal(parseNumber('١٫٥٠٠'), 1.5);
+    assert.equal(parseNumber('١٬٠٠٠'), 1000);
+    assert.equal(parseNumber('١٬٢٣٤٬٥٦٧٫٨٩', 'comma-decimal'), 1234567.89);
+    assert.equal(parseNumber('(٥٠٠)'), -500);
+    assert.equal(parsePercentCharged('٥٠٪'), 0.5);
+    assert.equal(parsePercentCharged('٠٫٢٥'), 0.25);
+    assert.deepEqual(parseRuleAmount('٤٠٬٠٠٠٫٥٠'), { empty: false, valid: true, value: 40000.5 });
+    assert.deepEqual(parseRuleAmount('١٫٥٠٠'), { empty: false, valid: true, value: 1.5 });
+    assert.deepEqual(parseRulePercent('٧٫٥٪'), { empty: false, valid: true, value: 7.5 });
+
+    // Unambiguous Arabic separators in semicolon CSV are detected as dot-decimal.
+    const semiMatrix = [
+      ['الوصف', 'الإجمالي'],
+      ['بند', '١٬٠٠٠'],
+      ['بند', '١٫٥٠٠'],
+    ];
+    const semiMap = guessColumnMapping(semiMatrix[0]);
+    assert.deepEqual(detectNumberFormat(semiMatrix, 0, semiMap, { csvDelimiter: ';' }), {
+      format: 'dot-decimal',
+      ambiguous: false,
+      example: null,
+    });
+  });
+
+  it('guesses all Arabic column header synonyms including diacritics and hamza/ta-marbuta variants', () => {
+    const map1 = guessColumnMapping([
+      'الرمز',
+      'الفئة',
+      'الوصف',
+      'النوع',
+      'الوحدة',
+      'الكمية',
+      'الأشهر',
+      'نسبة التحميل',
+      'تكلفة الوحدة',
+      'الإجمالي',
+    ]);
+    assert.deepEqual(map1, {
+      code: 0,
+      category: 1,
+      description: 2,
+      type: 3,
+      unit: 4,
+      quantity: 5,
+      months: 6,
+      percentCharged: 7,
+      unitCost: 8,
+      total: 9,
+    });
+
+    const map2 = guessColumnMapping([
+      'رقم البند',
+      'الفئه',
+      'البيان',
+      'نوع',
+      'وحده',
+      'العدد',
+      'عدد الأشهر',
+      'نسبة التحميل ٪',
+      'سعر الوحدة',
+      'المجموع',
+    ]);
+    assert.deepEqual(map2, {
+      code: 0,
+      category: 1,
+      description: 2,
+      type: 3,
+      unit: 4,
+      quantity: 5,
+      months: 6,
+      percentCharged: 7,
+      unitCost: 8,
+      total: 9,
+    });
+
+    const map3 = guessColumnMapping([
+      'الرمز',
+      'البيان',
+      'الكمية',
+      'المدة',
+      'تكلفة الوحدة',
+      'التكلفة الإجمالية',
+    ]);
+    assert.deepEqual(map3, {
+      code: 0,
+      category: null,
+      description: 1,
+      type: null,
+      unit: null,
+      quantity: 2,
+      months: 3,
+      percentCharged: null,
+      unitCost: 4,
+      total: 5,
+    });
+  });
+
+  it('recognizes Arabic grand totals, subtotals, overhead variants, rate rows, and post-total rows', () => {
+    // Subtotals (المجموع الفرعي, إجمالي التكاليف المباشرة), overhead (مصاريف إدارية), grand total (المجموع الكلي).
+    const rows1 = [
+      ['الرمز', 'الفئة', 'الوصف', 'الوحدة', 'الكمية', 'الأشهر', 'نسبة التحميل', 'تكلفة الوحدة', 'المجموع'],
+      ['1.1', 'الرواتب', 'مدير المشروع', 'شهر', 1, 12, '50%', 2000, 12000],
+      ['1.2', 'الرواتب', 'محاسب', 'شهر', 1, 12, '100%', 1000, 12000],
+      ['', '', 'المجموع الفرعي', '', '', '', '', '', 24000],
+      ['2.1', 'الأنشطة', 'ورش عمل', 'فعالية', 2, 1, '', 3000, 6000],
+      ['', '', 'إجمالي التكاليف المباشرة', '', '', '', '', '', 30000],
+      ['', '', 'نسبة تكاليف غير مباشرة', '', '', '', '', '', 10],
+      ['3.1', '', 'مصاريف إدارية', '', '', '', '', '', 3000],
+      ['', '', 'المجموع الكلي', '', '', '', '', '', 33000],
+      ['', '', 'إجمالي مساهمة المنظمة', '', '', '', '', '', 500],
+    ];
+    const res1 = runFromMatrix(rows1, { currency: 'USD', grantCeiling: 40000, overheadLimitPct: 10 });
+    assert.equal(res1.findings.length, 0);
+    assert.equal(res1.summary.recalcDirect, 30000);
+    assert.equal(res1.summary.chargedOverhead, 3000);
+    assert.equal(res1.summary.statedGrandTotal, 33000);
+    assert.ok(res1.notices.some((n) => n.type === 'rows_below_grand_total'));
+
+    // إجمالي الموازنة works as grand total, while "إجمالي الموازنة" inside a description does not.
+    // نفقات إدارية counts as overhead; مباشرة وغير مباشرة does not; mismatched subtotal is flagged.
+    const rows2 = [
+      ['الرمز', 'الوصف', 'الكمية', 'الأشهر', 'سعر الوحدة', 'التكلفة الإجمالية'],
+      ['1.1', 'تدقيق (1% من إجمالي الموازنة)', 1, 1, 1000, 1000],
+      ['1.2', 'تكاليف مباشرة وغير مباشرة للورشة', 1, 1, 9000, 9000],
+      ['', 'إجمالي التكاليف المباشرة', '', '', '', 10500],
+      ['2.1', 'نفقات إدارية', '', '', '', 1000],
+      ['', 'إجمالي الموازنة', '', '', '', 11000],
+    ];
+    const res2 = runFromMatrix(rows2, { currency: 'USD', grantCeiling: 20000, overheadLimitPct: 10 });
+    assert.equal(res2.summary.recalcDirect, 10000);
+    assert.equal(res2.summary.chargedOverhead, 1000);
+    assert.equal(res2.summary.statedGrandTotal, 11000);
+    assert.equal(res2.findings.length, 1);
+    assert.equal(res2.findings[0].check, 'subtotal');
+    assert.equal(res2.findings[0].amount, 500);
+    assert.equal(res2.findings[0].expectedSum, 10000);
+
+    // Type column with Arabic غير مباشر / مباشر overrides description.
+    const rows3 = [
+      ['الرمز', 'الوصف', 'النوع', 'الإجمالي'],
+      ['1.1', 'دعم مشروع', 'مباشر', 10000],
+      ['2.1', 'رسوم إشراف', 'غير مباشر', 1000],
+      ['', 'الإجمالي العام', '', 11000],
+    ];
+    const res3 = runFromMatrix(rows3, { currency: 'USD', grantCeiling: 20000, overheadLimitPct: 10 });
+    assert.equal(res3.summary.recalcDirect, 10000);
+    assert.equal(res3.summary.chargedOverhead, 1000);
+    assert.equal(res3.findings.length, 0);
+  });
+
+  it('flags all Arabic vague terms, all 7 Arabic cost-to-question terms, and normalized duplicates', () => {
+    const rows = [
+      ['الرمز', 'الفئة', 'الوصف', 'الوحدة', 'الكمية', 'الأشهر', 'تكلفة الوحدة', 'الإجمالي'],
+      ['1.1', 'أخرى', 'مضخة مياه شمسية', 'وحدة', 1, 1, 1000, 1000], // category alone NOT vague
+      ['1.2', 'تشغيل', 'بنود متنوّعة', 'خدمة', 1, 1, 100, 100],
+      ['1.3', 'تشغيل', 'مواد اخري', 'خدمة', 1, 1, 100, 100],
+      ['1.4', 'تشغيل', 'النثريات', 'خدمة', 1, 1, 100, 100],
+      ['1.5', 'تشغيل', 'توريد معدات', 'مبلغ مقطوع', 1, 1, 100, 100],
+      ['2.1', 'فعاليات', 'حفلة ترفيه', 'فعالية', 1, 1, 100, 100],
+      ['2.2', 'هدايا', 'مستلزمات ضيوف', 'مجموعة', 1, 1, 100, 100],
+      ['2.3', 'تشغيل', 'غرامات تأخير', 'بند', 1, 1, 100, 100],
+      ['2.4', 'مالية', 'فوائد بنكية', 'بند', 1, 1, 100, 100],
+      ['2.5', 'مالية', 'الديون المعدومه', 'بند', 1, 1, 100, 100],
+      ['2.6', 'تمويل', 'حملة جمع التبرعات', 'فعالية', 1, 1, 100, 100],
+      ['2.7', 'احتياط', 'احتياطي الطوارئ', 'بند', 1, 1, 100, 100],
+      ['3.1', 'أجهزة', 'أجهزة حاسوب', 'جهاز', 1, 1, 500, 500],
+      ['3.2', 'أجهزة', 'اجهزه حاسوب', 'جهاز', 1, 1, 500, 500],
+      ['', '', 'الإجمالي العام', '', '', '', '', 3100],
+    ];
+
+    const result = runFromMatrix(rows, {
+      currency: 'USD',
+      grantCeiling: 50000,
+      overheadLimitPct: '',
+    });
+
+    const vague = result.agreementFindings.filter((f) => f.check === 'vague');
+    assert.deepEqual(
+      vague.map((f) => f.code),
+      ['1.2', '1.3', '1.4', '1.5']
+    );
+    assert.equal(vague[0].matchedTerm, 'متنوّعة');
+    assert.equal(vague[3].matchedTerm, 'مبلغ مقطوع');
+
+    const questioned = result.agreementFindings.filter((f) => f.check === 'cost_to_question');
+    assert.deepEqual(
+      questioned.map((f) => f.code),
+      ['2.1', '2.2', '2.3', '2.4', '2.5', '2.6', '2.7']
+    );
+
+    const duplicates = result.agreementFindings.filter((f) => f.check === 'duplicate');
+    assert.equal(duplicates.length, 1);
+    assert.deepEqual(duplicates[0].lines, ['3.1', '3.2']);
+    assert.equal(result.fixFindings.length, 0);
   });
 });
