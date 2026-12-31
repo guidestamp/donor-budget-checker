@@ -2027,4 +2027,81 @@ describe('Donor Budget Checker', () => {
       assert.ok(res.notices.some((n) => n.type === 'no_overhead_line'));
     });
   }
+
+  const extraOverheadLabels = [
+    { label: 'Programme Support Costs (PSC) 7%', arabic: false },
+    { label: 'PSC (7% of direct costs)', arabic: false },
+    { label: 'Programme support 10%', arabic: false },
+    { label: 'Indirect support costs (ISC) 6.5%', arabic: false },
+    { label: 'Overheads / support costs', arabic: false },
+    { label: 'تكاليف دعم البرامج (PSC) 7%', arabic: true },
+  ];
+
+  for (const { label, arabic } of extraOverheadLabels) {
+    it(`treats "${label}" as overhead when there is no Type column`, () => {
+      const config = { currency: 'USD', grantCeiling: 50000, overheadLimitPct: 10 };
+      const rowsOk = arabic
+        ? [
+            ['الرمز', 'الوصف', 'الكمية', 'الأشهر', 'تكلفة الوحدة', 'الإجمالي'],
+            ['1.1', 'مدير المشروع', 1, 12, 2000, 24000],
+            ['1.2', 'محاسب', 1, 12, 1000, 12000],
+            ['2.1', 'ورش عمل', 4, 1, 1000, 4000],
+            ['3.1', label, '', '', '', 4000],
+            ['', 'التكلفة الإجمالية', '', '', '', 44000],
+          ]
+        : [
+            ['code', 'description', 'quantity', 'months', 'unit cost', 'total'],
+            ['1.1', 'Project manager', 1, 12, 2000, 24000],
+            ['1.2', 'Accountant', 1, 12, 1000, 12000],
+            ['2.1', 'Workshops', 4, 1, 1000, 4000],
+            ['3.1', label, '', '', '', 4000],
+            ['', 'GRAND TOTAL', '', '', '', 44000],
+          ];
+      const okRes = runFromMatrix(rowsOk, config);
+      assert.equal(okRes.findings.length, 0);
+      assert.equal(okRes.summary.recalcDirect, 40000);
+      assert.equal(okRes.summary.chargedOverhead, 4000);
+      assert.equal(okRes.summary.overheadLineCount, 1);
+
+      const rowsOver = structuredClone(rowsOk);
+      rowsOver[4][5] = 6000;
+      rowsOver[5][5] = 46000;
+      const overRes = runFromMatrix(rowsOver, config);
+      assert.equal(overRes.findings.length, 1);
+      assert.equal(overRes.findings[0].check, 'overhead');
+      assert.equal(overRes.findings[0].amount, 2000);
+    });
+  }
+
+  const extraDirectLabels = [
+    { label: 'Psychosocial support costs', arabic: false },
+    { label: 'Support costs for schools', arabic: false },
+    { label: 'Cash support costs', arabic: false },
+    { label: 'تكاليف الدعم النفسي والاجتماعي', arabic: true },
+  ];
+
+  for (const { label, arabic } of extraDirectLabels) {
+    it(`keeps "${label}" as a direct line when there is no Type column (revised patterns)`, () => {
+      const config = { currency: 'USD', grantCeiling: 50000, overheadLimitPct: 10 };
+      const rows = arabic
+        ? [
+            ['الرمز', 'الوصف', 'الكمية', 'الأشهر', 'تكلفة الوحدة', 'الإجمالي'],
+            ['1.1', 'مدير المشروع', 1, 12, 2000, 24000],
+            ['1.2', label, 1, 1, 6000, 6000],
+            ['', 'التكلفة الإجمالية', '', '', '', 30000],
+          ]
+        : [
+            ['code', 'description', 'quantity', 'months', 'unit cost', 'total'],
+            ['1.1', 'Project manager', 1, 12, 2000, 24000],
+            ['1.2', label, 1, 1, 6000, 6000],
+            ['', 'GRAND TOTAL', '', '', '', 30000],
+          ];
+      const res = runFromMatrix(rows, config);
+      assert.equal(res.findings.length, 0);
+      assert.equal(res.summary.overheadLineCount, 0);
+      assert.equal(res.summary.chargedOverhead, 0);
+      assert.equal(res.summary.recalcDirect, 30000);
+      assert.ok(res.notices.some((n) => n.type === 'no_overhead_line'));
+    });
+  }
 });

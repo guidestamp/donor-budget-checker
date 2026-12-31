@@ -98,15 +98,13 @@ const PCT_TOKEN = `(?:${PCT_NUMBER}\\s*[%\\u066A]|[%\\u066A]\\s*${PCT_NUMBER})`;
 const OPTIONAL_PERCENT_SUFFIX = `(?:(?:\\s+|\\s*[-–—:]\\s*)${PCT_TOKEN}|\\s*(?:[-–—:]\\s*)?(?:\\(\\s*${PCT_TOKEN}\\s*\\)|\\[\\s*${PCT_TOKEN}\\s*\\]))?`;
 
 const OVERHEAD_LABEL_PATTERNS = [
-  /\boverhead\b/i,
+  /\boverheads?\b/i,
   /\bindirect\s+(costs?|expenses?|rates?|overhead|percent(?:age)?)\b/i,
-  /\b(icr|nicra)\b/i,
+  /\b(icr|nicra|psc)\b/i,
   /\badmin(?:istrative)?\s+(costs?|fees?|overhead|expenses?|rates?|percent(?:age)?)\b/i,
   new RegExp(`^(?:program(?:me)?\\s+)?support\\s+costs?${OPTIONAL_PERCENT_SUFFIX}$`, 'i'),
-  new RegExp(
-    `^psc(?:\\s+(?:costs?|amount|rates?|percent(?:age)?|cost\\s+percent(?:age)?))?${OPTIONAL_PERCENT_SUFFIX}$`,
-    'i'
-  ),
+  /\bprogram(?:me)?\s+support\b/i,
+  /\bindirect\s+support\s+costs?\b/i,
   /\bmanagement\s+fees?\b/i,
 ];
 
@@ -119,6 +117,7 @@ const OVERHEAD_LABEL_AR_PATTERNS = [
   ),
   new RegExp(`${ARABIC_NON_LETTER_BEFORE}رسوم\\s+اداره${ARABIC_NON_LETTER_AFTER}`),
   new RegExp(`^تكاليف\\s+دعم(?:\\s+(?:برامج|اداري))?${OPTIONAL_PERCENT_SUFFIX}$`),
+  new RegExp(`${ARABIC_NON_LETTER_BEFORE}تكاليف\\s+دعم\\s+(?:برامج|برنامج)${ARABIC_NON_LETTER_AFTER}`),
   new RegExp(
     `${ARABIC_NON_LETTER_BEFORE}(?:نفقات|مصاريف|مصروفات)\\s+(?:عامه|عموميه)\\s+و\\s*(?:ال)?اداريه${ARABIC_NON_LETTER_AFTER}`
   ),
