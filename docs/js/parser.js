@@ -19,7 +19,10 @@ const ARABIC_DIACRITIC_OR_TATWEEL_RE =
 const ARABIC_LETTER_RE = /[\u0621-\u064A]/;
 const ALEF_VARIANT_RE = /[\u0622\u0623\u0625\u0671]/;
 const ARABIC_DIGITS_RE = /[\u0660-\u0669]/g;
-const ARABIC_SEP_RE = /[\u066B\u066C]/;
+const ARABIC_SEP_RE = /[\u060C\u066B\u066C]/;
+const BIDI_MARKS_RE = /[\u200E\u200F]/g;
+const ARABIC_CURRENCY_RE =
+  /(^|[^\u0621-\u064A])(?:دولار(?:\s+[أإآا]مريكي)?|دينار(?:\s+[أإآا]ردني)?|ريال(?:\s+(?:قطري|سعودي))?|د\s*\.\s*[أإآا]\.?|ر\s*\.\s*ق\.?)(?=$|[^\u0621-\u064A])/g;
 
 function isArabicLetter(ch) {
   return ARABIC_LETTER_RE.test(ch) || ch === '\u0671';
@@ -37,10 +40,11 @@ function normalizeArabicLetter(ch) {
 
 export function normalizeArabicDigits(value) {
   return String(value ?? '')
+    .replace(BIDI_MARKS_RE, '')
     .replace(ARABIC_DIGITS_RE, (d) => String(d.charCodeAt(0) - 0x0660))
     .replace(/\u066A/g, '%')
     .replace(/\u066B/g, '.')
-    .replace(/\u066C/g, ',');
+    .replace(/[\u066C\u060C]/g, ',');
 }
 
 export function normalizeArabicWithPositions(value) {
@@ -59,7 +63,7 @@ export function normalizeArabicWithPositions(value) {
 
   for (let i = 0; i < raw.length; i += 1) {
     const ch = raw[i];
-    if (ARABIC_DIACRITIC_OR_TATWEEL_RE.test(ch)) {
+    if (ch === '\u200E' || ch === '\u200F' || ARABIC_DIACRITIC_OR_TATWEEL_RE.test(ch)) {
       continue;
     }
     chars.push(normalizeArabicLetter(ch));
@@ -199,6 +203,7 @@ const FIELD_SYNONYMS = {
     'qnty',
     'الكمية',
     'العدد',
+    'عدد الوحدات',
   ],
   months: [
     'months',
@@ -217,7 +222,11 @@ const FIELD_SYNONYMS = {
     'mos',
     'الأشهر',
     'عدد الأشهر',
+    'الشهور',
+    'عدد الشهور',
     'المدة',
+    'المدة (شهر)',
+    'المدة بالأشهر',
   ],
   percentCharged: [
     '% charged',
@@ -258,6 +267,9 @@ const FIELD_SYNONYMS = {
     'unit value',
     'تكلفة الوحدة',
     'سعر الوحدة',
+    'كلفة الوحدة',
+    'التكلفة للوحدة',
+    'السعر',
   ],
   total: [
     'total',
@@ -276,11 +288,18 @@ const FIELD_SYNONYMS = {
     'الإجمالي',
     'المجموع',
     'التكلفة الإجمالية',
+    'المبلغ',
+    'التكلفة الكلية',
+    'الكلفة الإجمالية',
   ],
 };
 
 function normalizeHeader(value) {
-  return normalizeArabicText(String(value ?? '').replace(/\u066A/g, '%'))
+  return normalizeArabicText(
+    String(value ?? '')
+      .replace(BIDI_MARKS_RE, '')
+      .replace(/\u066A/g, '%')
+  )
     .toLowerCase()
     .replace(/[_/\\\-().]+/g, ' ')
     .replace(/\s+/g, ' ')
@@ -420,7 +439,7 @@ export function parseCsvText(rawText, delimiter = null) {
 }
 
 function stripNumericDecorators(raw) {
-  let str = String(raw).trim();
+  let str = String(raw).replace(BIDI_MARKS_RE, '').trim();
   let negative = false;
 
   if (str.startsWith('(') && str.endsWith(')')) {
@@ -432,6 +451,7 @@ function stripNumericDecorators(raw) {
     .replace(/\u00A0/g, ' ')
     .replace(/[$€£¥₹₱₦]/g, '')
     .replace(/\b[A-Za-z]{3}\b/g, '')
+    .replace(ARABIC_CURRENCY_RE, '$1')
     .replace(/\s+/g, '');
 
   return { str, negative };
@@ -450,7 +470,7 @@ export function parseNumber(value, numberFormat = 'auto') {
     return null;
   }
 
-  const trimmed = String(value).trim();
+  const trimmed = String(value).replace(BIDI_MARKS_RE, '').trim();
   if (trimmed === '') {
     return null;
   }
@@ -544,7 +564,7 @@ export function parsePercentCharged(value, numberFormat = 'auto') {
     }
     return value > 1 ? value / 100 : value;
   }
-  const rawStr = String(value).trim();
+  const rawStr = String(value).replace(BIDI_MARKS_RE, '').trim();
   if (rawStr === '' || /^[-–—]+$/.test(rawStr) || /^(n\/?a|none|null|tbd|nil)$/i.test(rawStr)) {
     return null;
   }
@@ -564,10 +584,13 @@ export function parsePercentCharged(value, numberFormat = 'auto') {
 }
 
 export function parseRulePercent(value) {
-  if (value === null || value === undefined || String(value).trim() === '') {
+  if (value === null || value === undefined) {
     return { empty: true, valid: true, value: null };
   }
-  const rawStr = String(value).trim();
+  const rawStr = String(value).replace(BIDI_MARKS_RE, '').trim();
+  if (rawStr === '') {
+    return { empty: true, valid: true, value: null };
+  }
   const hasArabicSep = ARABIC_SEP_RE.test(rawStr);
   let str = normalizeArabicDigits(rawStr);
   if (str.endsWith('%')) {
@@ -584,7 +607,7 @@ export function parseRulePercent(value) {
 }
 
 export function parseRuleAmount(value) {
-  if (value === null || value === undefined || String(value).trim() === '') {
+  if (value === null || value === undefined) {
     return { empty: true, valid: true, value: null };
   }
 
@@ -599,7 +622,10 @@ export function parseRuleAmount(value) {
     return { empty: false, valid: false, value: null };
   }
 
-  const rawTrimmed = String(value).trim();
+  const rawTrimmed = String(value).replace(BIDI_MARKS_RE, '').trim();
+  if (rawTrimmed === '') {
+    return { empty: true, valid: true, value: null };
+  }
   const hasArabicSep = ARABIC_SEP_RE.test(rawTrimmed);
   const trimmed = normalizeArabicDigits(rawTrimmed);
   if (trimmed === '' || trimmed.includes('%') || trimmed.includes('(') || trimmed.includes(')') || trimmed.includes('-')) {
@@ -610,6 +636,7 @@ export function parseRuleAmount(value) {
     .replace(/\u00A0/g, ' ')
     .replace(/[$€£¥₹₱₦]/g, '')
     .replace(/\b[A-Za-z]{3}\b/g, '')
+    .replace(ARABIC_CURRENCY_RE, '$1')
     .replace(/\s+/g, '');
 
   if (str.startsWith('+')) {
@@ -704,7 +731,7 @@ export function detectNumberFormat(
       if (typeof raw !== 'string') {
         continue;
       }
-      const rawTrimmed = raw.trim();
+      const rawTrimmed = raw.replace(BIDI_MARKS_RE, '').trim();
       if (rawTrimmed === '' || /^[-–—]+$/.test(rawTrimmed) || /^(n\/?a|none|null|tbd|nil)$/i.test(rawTrimmed)) {
         continue;
       }
@@ -719,7 +746,15 @@ export function detectNumberFormat(
       }
 
       if (hasArabicSep) {
-        dotEvidence += 1;
+        const hasDotSep = str.includes('.');
+        const hasCommaSep = str.includes(',');
+        const validDotDecimal =
+          !(hasDotSep && hasCommaSep && str.lastIndexOf(',') > str.lastIndexOf('.')) &&
+          (str.match(/\./g) || []).length <= 1 &&
+          (!hasCommaSep || /^[+-]?\d{1,3}(,\d{3})*(\.\d+)?$/.test(str));
+        if (validDotDecimal) {
+          dotEvidence += 1;
+        }
         continue;
       }
 
@@ -922,7 +957,7 @@ function analyzeColumnCells(matrix, headerRowIndex, colCount) {
         }
         continue;
       }
-      const trimmed = String(raw).trim();
+      const trimmed = String(raw).replace(BIDI_MARKS_RE, '').trim();
       if (
         trimmed === '' ||
         /^[-–—]+$/.test(trimmed) ||
@@ -970,11 +1005,14 @@ function synonymScore(headerText, field) {
     field === 'unit' &&
     (/\b(costs?|prices?|rates?|amounts?|values?)\b/.test(norm) ||
       /(?:^|\s)#|\b(qty|quantity|qnty|number|num|no|count)\b/.test(norm) ||
-      hasAnyArabicWord(norm, ['تكلفه', 'سعر', 'قيمه', 'مبلغ', 'كميه', 'عدد']))
+      hasAnyArabicWord(norm, ['تكلفه', 'كلفه', 'سعر', 'قيمه', 'مبلغ', 'كميه', 'عدد']))
   ) {
     return 0;
   }
-  if (field === 'total' && /\b(unit|per unit)\b/.test(norm)) {
+  if (
+    field === 'total' &&
+    (/\b(unit|per unit)\b/.test(norm) || hasAnyArabicWord(norm, ['وحده', 'للوحده']))
+  ) {
     return 0;
   }
   if (
@@ -993,7 +1031,10 @@ function synonymScore(headerText, field) {
   ) {
     return 0;
   }
-  if (field === 'quantity' && hasAnyArabicWord(norm, ['اشهر', 'مده'])) {
+  if (
+    field === 'quantity' &&
+    hasAnyArabicWord(norm, ['اشهر', 'شهور', 'شهر', 'مده', 'بالاشهر', 'بالشهور'])
+  ) {
     return 0;
   }
   if (field === 'months' && looksLikePercentField) {
@@ -1018,6 +1059,15 @@ function synonymScore(headerText, field) {
     } else if (norm.length >= 4 && syn.includes(norm)) {
       best = Math.max(best, 55);
     }
+  }
+
+  if (
+    field === 'unitCost' &&
+    best === 0 &&
+    hasAnyArabicWord(norm, ['سعر']) &&
+    !hasAnyArabicWord(norm, ['اجمالي', 'اجماليه', 'كلي', 'كليه', 'مجموع'])
+  ) {
+    best = Math.max(best, 72 - Math.min(20, Math.abs(norm.length - 3)));
   }
 
   return best;

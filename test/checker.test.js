@@ -1589,4 +1589,313 @@ describe('Donor Budget Checker', () => {
     assert.deepEqual(duplicates[0].lines, ['3.1', '3.2']);
     assert.equal(result.fixFindings.length, 0);
   });
+
+  it('recognizes Arabic total-cost grand total labels without doubling direct costs', () => {
+    const config = { currency: 'USD', grantCeiling: 50000, overheadLimitPct: 10 };
+
+    // Exact requested test: direct lines 24,000 + 12,000 + 4,000, overhead 4,000, last row "التكلفة الإجمالية" 44,000.
+    const baseRows = (totalLabel, grandTotal = 44000, totalHeader = 'الإجمالي') => [
+      ['الرمز', 'الوصف', 'الكمية', 'الأشهر', 'تكلفة الوحدة', totalHeader],
+      ['1.1', 'مدير المشروع', 1, 12, 2000, 24000],
+      ['1.2', 'محاسب', 1, 12, 1000, 12000],
+      ['2.1', 'ورش عمل', 4, 1, 1000, 4000],
+      ['3.1', 'تكاليف غير مباشرة', '', '', '', 4000],
+      ['', totalLabel, '', '', '', grandTotal],
+    ];
+
+    const primaryRes = runFromMatrix(baseRows('التكلفة الإجمالية'), config);
+    assert.equal(primaryRes.findings.length, 0);
+    assert.equal(primaryRes.notices.length, 0);
+    assert.equal(primaryRes.summary.recalcDirect, 40000);
+    assert.equal(primaryRes.summary.chargedOverhead, 4000);
+    assert.equal(primaryRes.summary.statedGrandTotal, 44000);
+    assert.equal(primaryRes.summary.lineCount, 4);
+
+    // Same when the Total column header itself is "التكلفة الإجمالية".
+    const sameHeaderRes = runFromMatrix(baseRows('التكلفة الإجمالية', 44000, 'التكلفة الإجمالية'), config);
+    assert.equal(sameHeaderRes.findings.length, 0);
+    assert.equal(sameHeaderRes.notices.length, 0);
+    assert.equal(sameHeaderRes.summary.recalcDirect, 40000);
+    assert.equal(sameHeaderRes.summary.chargedOverhead, 4000);
+    assert.equal(sameHeaderRes.summary.statedGrandTotal, 44000);
+    assert.equal(sameHeaderRes.summary.lineCount, 4);
+
+    const grandTotalLabels = [
+      'التكلفة الإجمالية',
+      'تكلفة إجمالية',
+      'الكلفة الإجمالية',
+      'كلفة إجمالية',
+      'التكلفة الكلية',
+      'تكلفة كلية',
+      'التكلفة الإجمالية للمشروع',
+      'تكلفة إجمالية للمشروع',
+    ];
+
+    for (const label of grandTotalLabels) {
+      const okRes = runFromMatrix(baseRows(label, 44000), config);
+      assert.equal(okRes.findings.length, 0, `Expected 0 findings for "${label}"`);
+      assert.equal(okRes.notices.length, 0, `Expected 0 notices for "${label}"`);
+      assert.equal(okRes.summary.recalcDirect, 40000, `Expected direct 40000 for "${label}"`);
+      assert.equal(okRes.summary.chargedOverhead, 4000, `Expected overhead 4000 for "${label}"`);
+      assert.equal(okRes.summary.statedGrandTotal, 44000, `Expected grand total 44000 for "${label}"`);
+      assert.equal(okRes.summary.lineCount, 4, `Expected 4 lines for "${label}"`);
+
+      const offRes = runFromMatrix(baseRows(label, 44500), config);
+      assert.equal(offRes.findings.length, 1, `Expected 1 finding for off-by-500 "${label}"`);
+      assert.equal(offRes.findings[0].check, 'grand_total', `Expected grand_total finding for "${label}"`);
+      assert.equal(offRes.findings[0].amount, 500);
+      assert.equal(offRes.summary.recalcDirect, 40000);
+    }
+  });
+
+  it('treats "إجمالي التكاليف المباشرة وغير المباشرة" as a grand total rather than a direct subtotal', () => {
+    const config = { currency: 'USD', grantCeiling: 50000, overheadLimitPct: 10 };
+    const makeRows = (grandTotal) => [
+      ['الرمز', 'الوصف', 'الكمية', 'الأشهر', 'تكلفة الوحدة', 'الإجمالي'],
+      ['1.1', 'مدير المشروع', 1, 12, 2000, 24000],
+      ['1.2', 'محاسب', 1, 12, 1000, 12000],
+      ['2.1', 'ورش عمل', 4, 1, 1000, 4000],
+      ['', 'إجمالي التكاليف المباشرة', '', '', '', 40000],
+      ['3.1', 'تكاليف غير مباشرة', '', '', '', 4000],
+      ['', 'إجمالي التكاليف المباشرة وغير المباشرة', '', '', '', grandTotal],
+    ];
+
+    const okRes = runFromMatrix(makeRows(44000), config);
+    assert.equal(okRes.findings.length, 0);
+    assert.equal(okRes.notices.length, 0);
+    assert.equal(okRes.summary.recalcDirect, 40000);
+    assert.equal(okRes.summary.chargedOverhead, 4000);
+    assert.equal(okRes.summary.statedGrandTotal, 44000);
+    assert.equal(okRes.summary.lineCount, 4);
+
+    const offRes = runFromMatrix(makeRows(44500), config);
+    assert.equal(offRes.findings.length, 1);
+    assert.equal(offRes.findings[0].check, 'grand_total');
+    assert.equal(offRes.findings[0].amount, 500);
+    assert.equal(offRes.summary.recalcDirect, 40000);
+    assert.equal(offRes.summary.chargedOverhead, 4000);
+    assert.equal(offRes.summary.statedGrandTotal, 44500);
+  });
+
+  it('recognizes all requested Arabic overhead labels with and without ال while keeping job titles direct', () => {
+    const config = { currency: 'USD', grantCeiling: 50000, overheadLimitPct: 10 };
+    const overheadLabels = [
+      'المصاريف غير المباشرة',
+      'مصاريف غير مباشرة',
+      'النفقات غير المباشرة',
+      'نفقات غير مباشرة',
+      'المصروفات غير المباشرة',
+      'مصروفات غير مباشرة',
+      'التكاليف الإدارية',
+      'تكاليف إدارية',
+      'المصروفات الإدارية',
+      'مصروفات إدارية',
+      'الرسوم الإدارية',
+      'رسوم إدارية',
+      'الأعباء الإدارية',
+      'أعباء إدارية',
+      'رسوم الإدارة',
+      'رسوم إدارة',
+      'تكاليف الدعم',
+      'تكاليف دعم',
+      'النفقات العامة والإدارية',
+      'نفقات عامة وإدارية',
+      'المصاريف العمومية والإدارية',
+      'مصاريف عمومية وإدارية',
+    ];
+
+    for (const label of overheadLabels) {
+      const rowsOk = [
+        ['الرمز', 'الوصف', 'الكمية', 'الأشهر', 'تكلفة الوحدة', 'الإجمالي'],
+        ['1.1', 'مدير المشروع', 1, 12, 2000, 24000],
+        ['1.2', 'محاسب', 1, 12, 1000, 12000],
+        ['2.1', 'ورش عمل', 4, 1, 1000, 4000],
+        ['3.1', label, '', '', '', 4000],
+        ['', 'التكلفة الإجمالية', '', '', '', 44000],
+      ];
+      const okRes = runFromMatrix(rowsOk, config);
+      assert.equal(okRes.findings.length, 0, `Expected 0 findings for overhead "${label}"`);
+      assert.equal(okRes.notices.length, 0, `Expected 0 notices for overhead "${label}"`);
+      assert.equal(okRes.summary.recalcDirect, 40000, `Expected direct 40000 for "${label}"`);
+      assert.equal(okRes.summary.chargedOverhead, 4000, `Expected overhead 4000 for "${label}"`);
+      assert.equal(okRes.summary.overheadLineCount, 1, `Expected 1 overhead line for "${label}"`);
+
+      const rowsOver = structuredClone(rowsOk);
+      rowsOver[4][5] = 6000;
+      rowsOver[5][5] = 46000;
+      const overRes = runFromMatrix(rowsOver, config);
+      assert.equal(overRes.findings.length, 1, `Expected 1 overhead finding for "${label}" at 6000`);
+      assert.equal(overRes.findings[0].check, 'overhead');
+      assert.equal(overRes.findings[0].amount, 2000);
+    }
+
+    // Job titles mentioning administrative/support phrases must remain direct lines.
+    const jobTitleRows = [
+      ['الرمز', 'الفئة', 'الوصف', 'الكمية', 'الأشهر', 'تكلفة الوحدة', 'الإجمالي'],
+      ['1.1', 'مصاريف إدارية', 'موظف مصاريف إدارية', 1, 12, 1000, 12000],
+      ['1.2', 'الرواتب', 'مساعد تكاليف إدارية', 1, 12, 800, 9600],
+      ['1.3', 'الرواتب', 'منسق تكاليف الدعم', 1, 12, 900, 10800],
+      ['1.4', 'الرواتب', 'محاسب مصروفات إدارية', 1, 12, 1000, 12000],
+      ['', '', 'التكلفة الإجمالية', '', '', '', 44400],
+    ];
+    const jobRes = runFromMatrix(jobTitleRows, config);
+    assert.equal(jobRes.findings.length, 0);
+    assert.equal(jobRes.summary.overheadLineCount, 0);
+    assert.equal(jobRes.summary.directLineCount, 4);
+    assert.equal(jobRes.summary.recalcDirect, 44400);
+    assert.equal(jobRes.summary.chargedOverhead, 0);
+    assert.ok(jobRes.notices.some((n) => n.type === 'no_overhead_line'));
+  });
+
+  it('maps newly requested Arabic column names for months, quantity, unit cost, and total', () => {
+    const cases = [
+      {
+        headers: ['الرمز', 'الوصف', 'عدد الوحدات', 'الشهور', 'كلفة الوحدة', 'المبلغ'],
+        expected: { code: 0, description: 1, quantity: 2, months: 3, unitCost: 4, total: 5 },
+      },
+      {
+        headers: ['الرمز', 'الوصف', 'عدد الوحدات', 'عدد الشهور', 'التكلفة للوحدة', 'التكلفة الكلية'],
+        expected: { code: 0, description: 1, quantity: 2, months: 3, unitCost: 4, total: 5 },
+      },
+      {
+        headers: ['الرمز', 'الوصف', 'عدد الوحدات', 'المدة (شهر)', 'السعر', 'الكلفة الإجمالية'],
+        expected: { code: 0, description: 1, quantity: 2, months: 3, unitCost: 4, total: 5 },
+      },
+      {
+        headers: ['الرمز', 'الوصف', 'عدد الوحدات', 'المدة بالأشهر', 'السعر (دولار)', 'المبلغ'],
+        expected: { code: 0, description: 1, quantity: 2, months: 3, unitCost: 4, total: 5 },
+      },
+    ];
+
+    const config = { currency: 'USD', grantCeiling: 50000, overheadLimitPct: 10 };
+    for (const { headers, expected } of cases) {
+      const mapping = guessColumnMapping(headers);
+      for (const [field, colIdx] of Object.entries(expected)) {
+        assert.equal(mapping[field], colIdx, `Expected ${field} -> ${colIdx} for headers ${headers.join(', ')}`);
+      }
+      assert.equal(mapping.unit, null, `Expected unit to stay null for headers ${headers.join(', ')}`);
+
+      const rows = [
+        headers,
+        ['1.1', 'مدير المشروع', 1, 12, 2000, 24000],
+        ['1.2', 'محاسب', 1, 12, 1000, 12000],
+        ['2.1', 'ورش عمل', 4, 1, 1000, 4000],
+        ['3.1', 'تكاليف غير مباشرة', '', '', '', 4000],
+        ['', 'التكلفة الإجمالية', '', '', '', 44000],
+      ];
+      const res = runFromMatrix(rows, config);
+      assert.equal(res.findings.length, 0, `Expected 0 findings for headers ${headers.join(', ')}`);
+      assert.equal(res.summary.recalcDirect, 40000);
+      assert.equal(res.summary.chargedOverhead, 4000);
+      assert.equal(res.summary.statedGrandTotal, 44000);
+    }
+  });
+
+  it('parses amounts with Arabic currencies, Arabic comma U+060C, and bidi marks U+200E/U+200F', () => {
+    // Arabic currencies (prefix and suffix, Western and Arabic-Indic, accounting negatives, currency-only -> null).
+    assert.equal(parseNumber('24,000 دولار'), 24000);
+    assert.equal(parseNumber('دولار 24,000'), 24000);
+    assert.equal(parseNumber('12,000 دولار أمريكي'), 12000);
+    assert.equal(parseNumber('4,000 دينار'), 4000);
+    assert.equal(parseNumber('دينار أردني 4,000'), 4000);
+    assert.equal(parseNumber('3,500 ريال'), 3500);
+    assert.equal(parseNumber('ريال قطري 3,500'), 3500);
+    assert.equal(parseNumber('1,250.50 د.أ'), 1250.5);
+    assert.equal(parseNumber('د.أ 1,250.50'), 1250.5);
+    assert.equal(parseNumber('٢٬٥٠٠ ر.ق'), 2500);
+    assert.equal(parseNumber('ر.ق 2,500'), 2500);
+    assert.equal(parseNumber('(500 دولار)'), -500);
+    assert.equal(parseNumber('دولار'), null);
+    assert.equal(parseNumber('د.أ'), null);
+    assert.equal(parseNumber('ر.ق'), null);
+
+    // Arabic comma U+060C between thousands (and invalid non-thousands rejected).
+    assert.equal(parseNumber('24،000'), 24000);
+    assert.equal(parseNumber('٢٤،٠٠٠'), 24000);
+    assert.equal(parseNumber('1،234،567'), 1234567);
+    assert.equal(parseNumber('24،000.50'), 24000.5);
+    assert.equal(parseNumber('٢٤،٠٠٠٫٥٠'), 24000.5);
+    assert.equal(parseNumber('24،000', 'comma-decimal'), 24000);
+    assert.equal(parseNumber('1،50'), null);
+
+    // Hidden direction marks U+200E and U+200F around and inside numbers/percentages/rules.
+    assert.equal(parseNumber('\u200F24\u200E،000 دولار\u200E'), 24000);
+    assert.equal(parseNumber('\u200F(500)\u200E'), -500);
+    assert.equal(parseNumber('\u200E\u200F'), null);
+    assert.equal(parsePercentCharged('\u200F50٪\u200E'), 0.5);
+    assert.deepEqual(parseRulePercent('\u200E10%\u200F'), { empty: false, valid: true, value: 10 });
+    assert.deepEqual(parseRuleAmount('\u200F40،000 ر.ق\u200E'), { empty: false, valid: true, value: 40000 });
+    assert.deepEqual(parseRuleAmount('٤٠،٠٠٠ د.أ'), { empty: false, valid: true, value: 40000 });
+    assert.deepEqual(parseRuleAmount('50،000 دينار'), { empty: false, valid: true, value: 50000 });
+    assert.deepEqual(parseRuleAmount('د.أ'), { empty: false, valid: false, value: null });
+
+    // Format detection treats valid Arabic comma thousands as dot-decimal, ignoring malformed 1،50.
+    const validCommaMatrix = [
+      ['الوصف', 'الإجمالي'],
+      ['بند', '24،000'],
+    ];
+    assert.equal(
+      detectNumberFormat(validCommaMatrix, 0, { description: 0, total: 1 }, { csvDelimiter: ';' }).format,
+      'dot-decimal'
+    );
+    const invalidCommaMatrix = [
+      ['الوصف', 'الإجمالي'],
+      ['بند', '1،50'],
+    ];
+    assert.equal(
+      detectNumberFormat(invalidCommaMatrix, 0, { description: 0, total: 1 }, { csvDelimiter: ';' }).format,
+      'comma-decimal'
+    );
+
+    // End-to-end budget mixing all currencies, Arabic comma U+060C, and bidi marks.
+    const mixedRows = [
+      ['\u200Fالرمز\u200E', 'الوصف', 'الكمية', 'الأشهر', 'كلفة الوحدة', 'المبلغ'],
+      ['1.1', '\u200Fمدير المشروع\u200E', '\u200E1', '12', '\u200F2،000 دولار\u200E', '\u200F24،000 دولار\u200E'],
+      ['1.2', 'محاسب', '1', '12', '1،000 دينار', '12،000 د.أ'],
+      ['2.1', 'ورش عمل', '4', '1', '1،000 ريال', '4،000 ر.ق'],
+      ['3.1', '\u200Fتكاليف غير مباشرة\u200E', '', '', '', '\u200F4،000 ر.ق\u200E'],
+      ['', '\u200Fالتكلفة الإجمالية\u200E', '', '', '', '\u200F44،000 ر.ق\u200E'],
+    ];
+    const mixedRes = runFromMatrix(mixedRows, {
+      currency: 'QAR',
+      grantCeiling: '\u200F50،000 ر.ق\u200E',
+      overheadLimitPct: '\u200E10٪\u200F',
+    });
+    assert.equal(mixedRes.findings.length, 0);
+    assert.equal(mixedRes.notices.length, 0);
+    assert.equal(mixedRes.summary.recalcDirect, 40000);
+    assert.equal(mixedRes.summary.chargedOverhead, 4000);
+    assert.equal(mixedRes.summary.statedGrandTotal, 44000);
+  });
+
+  it('flags Arabic vague words متفرقات, متفرقة, and نثرية in description or unit (not category alone)', () => {
+    const rows = [
+      ['الرمز', 'الفئة', 'الوصف', 'الوحدة', 'الكمية', 'الأشهر', 'تكلفة الوحدة', 'الإجمالي'],
+      ['1.1', 'متفرقات', 'قرطاسية مكتبية', 'صندوق', 1, 1, 100, 100], // category alone NOT flagged
+      ['1.2', 'تشغيل', 'متفرقات عامة', 'بند', 1, 1, 100, 100],
+      ['1.3', 'تشغيل', 'مصاريف المتفرقات', 'بند', 1, 1, 100, 100],
+      ['1.4', 'تشغيل', 'مواد متفرقة', 'بند', 1, 1, 100, 100],
+      ['1.5', 'تشغيل', 'بنود المتفرقة', 'بند', 1, 1, 100, 100],
+      ['1.6', 'تشغيل', 'مصروف نثرية', 'بند', 1, 1, 100, 100],
+      ['1.7', 'تشغيل', 'معدات', 'النثرية', 1, 1, 100, 100],
+      ['', '', 'التكلفة الإجمالية', '', '', '', '', 700],
+    ];
+
+    const result = runFromMatrix(rows, {
+      currency: 'USD',
+      grantCeiling: 50000,
+      overheadLimitPct: '',
+    });
+
+    const vague = result.agreementFindings.filter((f) => f.check === 'vague');
+    assert.deepEqual(
+      vague.map((f) => f.code),
+      ['1.2', '1.3', '1.4', '1.5', '1.6', '1.7']
+    );
+    assert.deepEqual(
+      vague.map((f) => f.matchedTerm),
+      ['متفرقات', 'متفرقات', 'متفرقة', 'متفرقة', 'نثرية', 'نثرية']
+    );
+    assert.equal(result.fixFindings.length, 0);
+  });
 });

@@ -30,12 +30,18 @@ const EXPLICIT_GRAND_TOTAL_AR_PATTERNS = [
   new RegExp(`^اجمالي\\s+عام${ARABIC_NON_LETTER_AFTER}`),
   new RegExp(`^مجموع\\s+كلي${ARABIC_NON_LETTER_AFTER}`),
   new RegExp(`^اجمالي\\s+موازنه${ARABIC_NON_LETTER_AFTER}`),
+  new RegExp(
+    `^ت?كلفه\\s+(?:اجماليه|كليه)(?:\\s+(?:للمشروع|للموازنه|للميزانيه|للمنحه))?\\s*(?:\\([^)]*\\))?\\s*:?$`
+  ),
+  new RegExp(
+    `^(?:اجمالي|مجموع|ت?كلفه)\\s+(?:(?:تكاليف|نفقات|مصاريف|مصروفات)\\s+)?مباشره?\\s+(?:و\\s*(?:ال)?غير|او\\s+غير|[\\/&+]\\s*غير)\\s+مباشره?${ARABIC_NON_LETTER_AFTER}`
+  ),
 ];
 
 const BARE_TOTAL_PATTERN = /^total\s*:?$/i;
 const BARE_TOTAL_AR_PATTERN = /^(?:اجمالي|مجموع)\s*:?$/;
 const TOTAL_WORD_AR_PATTERN = new RegExp(
-  `${ARABIC_NON_LETTER_BEFORE}(?:اجمالي|مجموع)${ARABIC_NON_LETTER_AFTER}`
+  `${ARABIC_NON_LETTER_BEFORE}(?:اجمالي|مجموع|ت?كلفه\\s+(?:اجماليه|كليه))${ARABIC_NON_LETTER_AFTER}`
 );
 
 const SUBTOTAL_LABEL_PATTERNS = [
@@ -49,6 +55,7 @@ const SUBTOTAL_LABEL_AR_PATTERNS = [
   new RegExp(`${ARABIC_NON_LETTER_BEFORE}اجمالي\\s+تكاليف\\s+مباشره${ARABIC_NON_LETTER_AFTER}`),
   new RegExp(`^اجمالي${ARABIC_NON_LETTER_AFTER}`),
   new RegExp(`^مجموع${ARABIC_NON_LETTER_AFTER}`),
+  new RegExp(`^ت?كلفه\\s+(?:اجماليه|كليه)${ARABIC_NON_LETTER_AFTER}`),
 ];
 
 const SECTION_TOTAL_3B_EXCLUDE_AR_PATTERN = new RegExp(
@@ -69,18 +76,22 @@ const DIRECT_TYPE_AR_PATTERN = new RegExp(
 );
 
 const DIRECT_AND_INDIRECT_AR_PATTERN = new RegExp(
-  `${ARABIC_NON_LETTER_BEFORE}مباشره?\\s+(?:وغير|او\\s+غير|[\\/&+]\\s*غير)\\s+مباشره?${ARABIC_NON_LETTER_AFTER}`
+  `${ARABIC_NON_LETTER_BEFORE}مباشره?\\s+(?:و\\s*(?:ال)?غير|او\\s+غير|[\\/&+]\\s*غير)\\s+مباشره?${ARABIC_NON_LETTER_AFTER}`
 );
 
 const DIRECT_AR_PATTERN = new RegExp(
   `${ARABIC_NON_LETTER_BEFORE}مباشره?${ARABIC_NON_LETTER_AFTER}`
 );
 const INDIRECT_AR_PATTERN = new RegExp(
-  `${ARABIC_NON_LETTER_BEFORE}غير\\s+مباشره?${ARABIC_NON_LETTER_AFTER}`
+  `${ARABIC_NON_LETTER_BEFORE}(?:و(?:ال)?)?غير\\s+مباشره?${ARABIC_NON_LETTER_AFTER}`
 );
 
 const JOB_TITLE_PATTERN =
   /\b(assistant|officer|manager|coordinator|specialist|clerk|director|staff|salary|salaries|consultant|driver|guard|cleaner|worker|technician|intern|advisor|adviser|lead|accountant|engineer|trainer|nurse|doctor)\b/i;
+
+const JOB_TITLE_AR_PATTERN = new RegExp(
+  `${ARABIC_NON_LETTER_BEFORE}(?:موظف(?:ه|ين|ون|ات)?|مساعد(?:ه|ين|ون|ات)?|ضابط(?:ه|ين|ون|ات)?|مس[ؤئ]ول(?:ه|ين|ون|ات)?|مدير(?:ه|ين|ون|ات)?|مدراء|منسق(?:ه|ين|ون|ات)?|اخصائي(?:ه|ين|ون|ات)?|اختصاصي(?:ه|ين|ون|ات)?|كاتب(?:ه|ين|ون)?|سكرتير(?:ه)?|مشرف(?:ه|ين|ون|ات)?|رئيس(?:ه)?|كادر|كوادر|طاقم|راتب|رواتب|مرتب(?:ات)?|اجر|اجور|مستشار(?:ه|ين|ون|ات)?|استشاري(?:ه|ين|ون|ات)?|خبير(?:ه)?|خبراء|محاسب(?:ه|ين|ون|ات)?|مدقق(?:ه|ين|ون)?|سائق(?:ه|ين|ون)?|حارس(?:ه)?|حراس|عامل(?:ه|ين|ون|ات)?|عمال|فني(?:ه|ين|ون|ات)?|متدرب(?:ه|ين|ون|ات)?|مهندس(?:ه|ين|ون|ات)?|مدرب(?:ه|ين|ون|ات)?|ممرض(?:ه|ين|ون|ات)?|طبيب(?:ه)?|اطباء|مترجم(?:ه|ين|ون|ات)?|باحث(?:ه|ين|ون|ات)?)${ARABIC_NON_LETTER_AFTER}`
+);
 
 const OVERHEAD_LABEL_PATTERNS = [
   /\boverhead\b/i,
@@ -93,9 +104,17 @@ const OVERHEAD_LABEL_PATTERNS = [
 ];
 
 const OVERHEAD_LABEL_AR_PATTERNS = [
-  new RegExp(`${ARABIC_NON_LETTER_BEFORE}تكاليف\\s+غير\\s+مباشره${ARABIC_NON_LETTER_AFTER}`),
-  new RegExp(`${ARABIC_NON_LETTER_BEFORE}مصاريف\\s+اداريه${ARABIC_NON_LETTER_AFTER}`),
-  new RegExp(`${ARABIC_NON_LETTER_BEFORE}نفقات\\s+اداريه${ARABIC_NON_LETTER_AFTER}`),
+  new RegExp(
+    `${ARABIC_NON_LETTER_BEFORE}(?:تكاليف|مصاريف|نفقات|مصروفات)\\s+غير\\s+مباشره${ARABIC_NON_LETTER_AFTER}`
+  ),
+  new RegExp(
+    `${ARABIC_NON_LETTER_BEFORE}(?:تكاليف|مصاريف|نفقات|مصروفات|رسوم|اعباء)\\s+اداريه${ARABIC_NON_LETTER_AFTER}`
+  ),
+  new RegExp(`${ARABIC_NON_LETTER_BEFORE}رسوم\\s+اداره${ARABIC_NON_LETTER_AFTER}`),
+  new RegExp(`${ARABIC_NON_LETTER_BEFORE}تكاليف\\s+دعم${ARABIC_NON_LETTER_AFTER}`),
+  new RegExp(
+    `${ARABIC_NON_LETTER_BEFORE}(?:نفقات|مصاريف|مصروفات)\\s+(?:عامه|عموميه)\\s+و\\s*(?:ال)?اداريه${ARABIC_NON_LETTER_AFTER}`
+  ),
 ];
 
 const RATE_WORD_AR_PATTERN = new RegExp(
@@ -106,7 +125,7 @@ const VAGUE_PATTERN =
   /\b(miscellaneous|misc|other|sundry|lump[\s-]*sum|lumpsum|various)\b/i;
 
 const VAGUE_AR_PATTERN = new RegExp(
-  `${ARABIC_NON_LETTER_BEFORE}(متنوعه|اخري|نثريات|مبلغ\\s+مقطوع)${ARABIC_NON_LETTER_AFTER}`
+  `${ARABIC_NON_LETTER_BEFORE}(متنوعه|اخري|نثريات|نثريه|متفرقات|متفرقه|مبلغ\\s+مقطوع)${ARABIC_NON_LETTER_AFTER}`
 );
 
 const COST_TO_QUESTION_PATTERN =
@@ -127,7 +146,10 @@ function cleanText(value) {
   if (value === null || value === undefined) {
     return '';
   }
-  return String(value).replace(/\s+/g, ' ').trim();
+  return String(value)
+    .replace(/[\u200E\u200F]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function normalizeCode(value) {
@@ -353,6 +375,9 @@ function looksLikeOverheadLabel(text) {
     if (DIRECT_AND_INDIRECT_AR_PATTERN.test(norm)) {
       return false;
     }
+    if (JOB_TITLE_AR_PATTERN.test(norm)) {
+      return false;
+    }
     return OVERHEAD_LABEL_AR_PATTERNS.some((re) => re.test(norm));
   }
   return false;
@@ -368,7 +393,11 @@ function classifyLineType(typeText, description, category, code) {
     }
     if (ARABIC_SCRIPT_RE.test(typeText)) {
       const normType = normalizeArabicText(typeText);
-      if (OVERHEAD_TYPE_AR_PATTERN.test(normType)) {
+      if (
+        !DIRECT_AND_INDIRECT_AR_PATTERN.test(normType) &&
+        (OVERHEAD_TYPE_AR_PATTERN.test(normType) ||
+          OVERHEAD_LABEL_AR_PATTERNS.some((re) => re.test(normType)))
+      ) {
         return 'overhead';
       }
       if (DIRECT_TYPE_AR_PATTERN.test(normType)) {
