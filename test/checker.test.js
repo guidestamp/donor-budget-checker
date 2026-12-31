@@ -1898,4 +1898,133 @@ describe('Donor Budget Checker', () => {
     );
     assert.equal(result.fixFindings.length, 0);
   });
+
+  const englishSupportOverheadLabels = [
+    'Support costs',
+    'Program support costs',
+    'Programme support costs',
+    'PSC',
+  ];
+
+  for (const label of englishSupportOverheadLabels) {
+    it(`treats whole-label "${label}" as overhead (with or without percentage/brackets)`, () => {
+      const config = { currency: 'USD', grantCeiling: 50000, overheadLimitPct: 10 };
+      const variants = [label, `${label} 7%`, `${label} (7%)`, `${label} [7%]`];
+
+      for (const variant of variants) {
+        const rowsOk = [
+          ['code', 'description', 'quantity', 'months', 'unit cost', 'total'],
+          ['1.1', 'Project manager', 1, 12, 2000, 24000],
+          ['1.2', 'Accountant', 1, 12, 1000, 12000],
+          ['2.1', 'Workshops', 4, 1, 1000, 4000],
+          ['3.1', variant, '', '', '', 4000],
+          ['', 'GRAND TOTAL', '', '', '', 44000],
+        ];
+        const okRes = runFromMatrix(rowsOk, config);
+        assert.equal(okRes.findings.length, 0, `Expected 0 findings for "${variant}"`);
+        assert.equal(okRes.summary.recalcDirect, 40000, `Expected direct 40000 for "${variant}"`);
+        assert.equal(okRes.summary.chargedOverhead, 4000, `Expected overhead 4000 for "${variant}"`);
+        assert.equal(okRes.summary.overheadLineCount, 1, `Expected 1 overhead line for "${variant}"`);
+
+        const rowsOver = structuredClone(rowsOk);
+        rowsOver[4][5] = 6000;
+        rowsOver[5][5] = 46000;
+        const overRes = runFromMatrix(rowsOver, config);
+        assert.equal(overRes.findings.length, 1, `Expected 1 finding for "${variant}" at 6000`);
+        assert.equal(overRes.findings[0].check, 'overhead', `Expected overhead finding for "${variant}"`);
+        assert.equal(overRes.findings[0].amount, 2000);
+      }
+    });
+  }
+
+  const arabicSupportOverheadLabels = [
+    'تكاليف الدعم',
+    'تكاليف دعم البرامج',
+    'تكاليف الدعم الإداري',
+  ];
+
+  for (const label of arabicSupportOverheadLabels) {
+    it(`treats whole-label "${label}" as overhead (with or without percentage/brackets)`, () => {
+      const config = { currency: 'USD', grantCeiling: 50000, overheadLimitPct: 10 };
+      const variants = [
+        label,
+        `${label} 7%`,
+        `${label} (7%)`,
+        `${label} [7%]`,
+        `${label} ٧٪`,
+        `${label} (٧٪)`,
+      ];
+
+      for (const variant of variants) {
+        const rowsOk = [
+          ['الرمز', 'الوصف', 'الكمية', 'الأشهر', 'تكلفة الوحدة', 'الإجمالي'],
+          ['1.1', 'مدير المشروع', 1, 12, 2000, 24000],
+          ['1.2', 'محاسب', 1, 12, 1000, 12000],
+          ['2.1', 'ورش عمل', 4, 1, 1000, 4000],
+          ['3.1', variant, '', '', '', 4000],
+          ['', 'التكلفة الإجمالية', '', '', '', 44000],
+        ];
+        const okRes = runFromMatrix(rowsOk, config);
+        assert.equal(okRes.findings.length, 0, `Expected 0 findings for "${variant}"`);
+        assert.equal(okRes.summary.recalcDirect, 40000, `Expected direct 40000 for "${variant}"`);
+        assert.equal(okRes.summary.chargedOverhead, 4000, `Expected overhead 4000 for "${variant}"`);
+        assert.equal(okRes.summary.overheadLineCount, 1, `Expected 1 overhead line for "${variant}"`);
+
+        const rowsOver = structuredClone(rowsOk);
+        rowsOver[4][5] = 6000;
+        rowsOver[5][5] = 46000;
+        const overRes = runFromMatrix(rowsOver, config);
+        assert.equal(overRes.findings.length, 1, `Expected 1 finding for "${variant}" at 6000`);
+        assert.equal(overRes.findings[0].check, 'overhead', `Expected overhead finding for "${variant}"`);
+        assert.equal(overRes.findings[0].amount, 2000);
+      }
+    });
+  }
+
+  const englishDirectSupportLabels = [
+    'Psychosocial support costs',
+    'Support costs for schools',
+  ];
+
+  for (const label of englishDirectSupportLabels) {
+    it(`keeps "${label}" as a direct line when there is no Type column`, () => {
+      const config = { currency: 'USD', grantCeiling: 50000, overheadLimitPct: 10 };
+      const rows = [
+        ['code', 'description', 'quantity', 'months', 'unit cost', 'total'],
+        ['1.1', 'Project manager', 1, 12, 2000, 24000],
+        ['1.2', label, 1, 1, 6000, 6000],
+        ['', 'GRAND TOTAL', '', '', '', 30000],
+      ];
+      const res = runFromMatrix(rows, config);
+      assert.equal(res.findings.length, 0);
+      assert.equal(res.summary.overheadLineCount, 0);
+      assert.equal(res.summary.chargedOverhead, 0);
+      assert.equal(res.summary.recalcDirect, 30000);
+      assert.ok(res.notices.some((n) => n.type === 'no_overhead_line'));
+    });
+  }
+
+  const arabicDirectSupportLabels = [
+    'تكاليف الدعم النفسي والاجتماعي',
+    'تكاليف الدعم النقدي للأسر',
+    'تكاليف دعم المدارس',
+  ];
+
+  for (const label of arabicDirectSupportLabels) {
+    it(`keeps "${label}" as a direct line when there is no Type column`, () => {
+      const config = { currency: 'USD', grantCeiling: 50000, overheadLimitPct: 10 };
+      const rows = [
+        ['الرمز', 'الوصف', 'الكمية', 'الأشهر', 'تكلفة الوحدة', 'الإجمالي'],
+        ['1.1', 'مدير المشروع', 1, 12, 2000, 24000],
+        ['1.2', label, 1, 1, 6000, 6000],
+        ['', 'التكلفة الإجمالية', '', '', '', 30000],
+      ];
+      const res = runFromMatrix(rows, config);
+      assert.equal(res.findings.length, 0);
+      assert.equal(res.summary.overheadLineCount, 0);
+      assert.equal(res.summary.chargedOverhead, 0);
+      assert.equal(res.summary.recalcDirect, 30000);
+      assert.ok(res.notices.some((n) => n.type === 'no_overhead_line'));
+    });
+  }
 });

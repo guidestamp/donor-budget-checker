@@ -93,13 +93,20 @@ const JOB_TITLE_AR_PATTERN = new RegExp(
   `${ARABIC_NON_LETTER_BEFORE}(?:موظف(?:ه|ين|ون|ات)?|مساعد(?:ه|ين|ون|ات)?|ضابط(?:ه|ين|ون|ات)?|مس[ؤئ]ول(?:ه|ين|ون|ات)?|مدير(?:ه|ين|ون|ات)?|مدراء|منسق(?:ه|ين|ون|ات)?|اخصائي(?:ه|ين|ون|ات)?|اختصاصي(?:ه|ين|ون|ات)?|كاتب(?:ه|ين|ون)?|سكرتير(?:ه)?|مشرف(?:ه|ين|ون|ات)?|رئيس(?:ه)?|كادر|كوادر|طاقم|راتب|رواتب|مرتب(?:ات)?|اجر|اجور|مستشار(?:ه|ين|ون|ات)?|استشاري(?:ه|ين|ون|ات)?|خبير(?:ه)?|خبراء|محاسب(?:ه|ين|ون|ات)?|مدقق(?:ه|ين|ون)?|سائق(?:ه|ين|ون)?|حارس(?:ه)?|حراس|عامل(?:ه|ين|ون|ات)?|عمال|فني(?:ه|ين|ون|ات)?|متدرب(?:ه|ين|ون|ات)?|مهندس(?:ه|ين|ون|ات)?|مدرب(?:ه|ين|ون|ات)?|ممرض(?:ه|ين|ون|ات)?|طبيب(?:ه)?|اطباء|مترجم(?:ه|ين|ون|ات)?|باحث(?:ه|ين|ون|ات)?)${ARABIC_NON_LETTER_AFTER}`
 );
 
+const PCT_NUMBER = '[\\d\\u0660-\\u0669]+(?:[.,\\u066B][\\d\\u0660-\\u0669]+)?';
+const PCT_TOKEN = `(?:${PCT_NUMBER}\\s*[%\\u066A]|[%\\u066A]\\s*${PCT_NUMBER})`;
+const OPTIONAL_PERCENT_SUFFIX = `(?:(?:\\s+|\\s*[-–—:]\\s*)${PCT_TOKEN}|\\s*(?:[-–—:]\\s*)?(?:\\(\\s*${PCT_TOKEN}\\s*\\)|\\[\\s*${PCT_TOKEN}\\s*\\]))?`;
+
 const OVERHEAD_LABEL_PATTERNS = [
   /\boverhead\b/i,
   /\bindirect\s+(costs?|expenses?|rates?|overhead|percent(?:age)?)\b/i,
-  /\b(icr|nicra|psc)\b/i,
+  /\b(icr|nicra)\b/i,
   /\badmin(?:istrative)?\s+(costs?|fees?|overhead|expenses?|rates?|percent(?:age)?)\b/i,
-  /\b(program(?:me)?\s+)?support\s+costs?\b/i,
-  /\bprogram(?:me)?\s+support\b/i,
+  new RegExp(`^(?:program(?:me)?\\s+)?support\\s+costs?${OPTIONAL_PERCENT_SUFFIX}$`, 'i'),
+  new RegExp(
+    `^psc(?:\\s+(?:costs?|amount|rates?|percent(?:age)?|cost\\s+percent(?:age)?))?${OPTIONAL_PERCENT_SUFFIX}$`,
+    'i'
+  ),
   /\bmanagement\s+fees?\b/i,
 ];
 
@@ -111,7 +118,7 @@ const OVERHEAD_LABEL_AR_PATTERNS = [
     `${ARABIC_NON_LETTER_BEFORE}(?:تكاليف|مصاريف|نفقات|مصروفات|رسوم|اعباء)\\s+اداريه${ARABIC_NON_LETTER_AFTER}`
   ),
   new RegExp(`${ARABIC_NON_LETTER_BEFORE}رسوم\\s+اداره${ARABIC_NON_LETTER_AFTER}`),
-  new RegExp(`${ARABIC_NON_LETTER_BEFORE}تكاليف\\s+دعم${ARABIC_NON_LETTER_AFTER}`),
+  new RegExp(`^تكاليف\\s+دعم(?:\\s+(?:برامج|اداري))?${OPTIONAL_PERCENT_SUFFIX}$`),
   new RegExp(
     `${ARABIC_NON_LETTER_BEFORE}(?:نفقات|مصاريف|مصروفات)\\s+(?:عامه|عموميه)\\s+و\\s*(?:ال)?اداريه${ARABIC_NON_LETTER_AFTER}`
   ),
