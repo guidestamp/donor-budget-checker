@@ -13,6 +13,112 @@ export const TARGET_FIELDS = [
   'total',
 ];
 
+const ARABIC_SCRIPT_RE = /[\u0600-\u06FF]/;
+const ARABIC_DIACRITIC_OR_TATWEEL_RE =
+  /[\u0610-\u061A\u0640\u064B-\u065F\u0670\u06D6-\u06DC\u06DF-\u06E4\u06E7\u06E8\u06EA-\u06ED]/;
+const ARABIC_LETTER_RE = /[\u0621-\u064A]/;
+const ALEF_VARIANT_RE = /[\u0622\u0623\u0625\u0671]/;
+const ARABIC_DIGITS_RE = /[\u0660-\u0669]/g;
+const ARABIC_SEP_RE = /[\u060C\u066B\u066C]/;
+const BIDI_MARKS_RE = /[\u200E\u200F]/g;
+const ARABIC_CURRENCY_RE =
+  /(^|[^\u0621-\u064A])(?:دولار(?:\s+[أإآا]مريكي)?|دينار(?:\s+[أإآا]ردني)?|ريال(?:\s+(?:قطري|سعودي))?|د\s*\.\s*[أإآا]\.?|ر\s*\.\s*ق\.?)(?=$|[^\u0621-\u064A])/g;
+
+function isArabicLetter(ch) {
+  return ARABIC_LETTER_RE.test(ch) || ch === '\u0671';
+}
+
+function normalizeArabicLetter(ch) {
+  if (ALEF_VARIANT_RE.test(ch)) {
+    return '\u0627';
+  }
+  if (ch === '\u0649') {
+    return '\u064A';
+  }
+  return ch;
+}
+
+export function normalizeArabicDigits(value) {
+  return String(value ?? '')
+    .replace(BIDI_MARKS_RE, '')
+    .replace(ARABIC_DIGITS_RE, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/\u066A/g, '%')
+    .replace(/\u066B/g, '.')
+    .replace(/[\u066C\u060C]/g, ',');
+}
+
+export function normalizeArabicWithPositions(value) {
+  const raw = String(value ?? '');
+  if (!ARABIC_SCRIPT_RE.test(raw)) {
+    return {
+      text: raw,
+      starts: Array.from({ length: raw.length }, (_, i) => i),
+      ends: Array.from({ length: raw.length }, (_, i) => i + 1),
+    };
+  }
+
+  const chars = [];
+  const rawStarts = [];
+  const rawEnds = [];
+
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (ch === '\u200E' || ch === '\u200F' || ARABIC_DIACRITIC_OR_TATWEEL_RE.test(ch)) {
+      continue;
+    }
+    chars.push(normalizeArabicLetter(ch));
+    rawStarts.push(i);
+    rawEnds.push(i + 1);
+  }
+
+  for (let i = 0; i < chars.length; i += 1) {
+    if (chars[i] === '\u0629') {
+      const next = i + 1 < chars.length ? chars[i + 1] : '';
+      if (!next || !isArabicLetter(next)) {
+        chars[i] = '\u0647';
+      }
+    }
+  }
+
+  let text = '';
+  const starts = [];
+  const ends = [];
+  for (let i = 0; i < chars.length; i += 1) {
+    const prev = i > 0 ? chars[i - 1] : '';
+    const isWordStart = !prev || !isArabicLetter(prev);
+    if (
+      isWordStart &&
+      chars[i] === '\u0627' &&
+      i + 1 < chars.length &&
+      chars[i + 1] === '\u0644' &&
+      i + 3 < chars.length &&
+      isArabicLetter(chars[i + 2]) &&
+      isArabicLetter(chars[i + 3])
+    ) {
+      i += 1;
+      continue;
+    }
+    text += chars[i];
+    starts.push(rawStarts[i]);
+    ends.push(rawEnds[i]);
+  }
+
+  return { text, starts, ends };
+}
+
+export function normalizeArabicText(value) {
+  return normalizeArabicWithPositions(value).text;
+}
+
+function hasAnyArabicWord(normText, words) {
+  if (!ARABIC_SCRIPT_RE.test(normText)) {
+    return false;
+  }
+  return words.some((word) =>
+    new RegExp(`(?:^|[^\\u0621-\\u064A])${word}(?=$|[^\\u0621-\\u064A])`).test(normText)
+  );
+}
+
 const FIELD_SYNONYMS = {
   code: [
     'code',
@@ -27,6 +133,8 @@ const FIELD_SYNONYMS = {
     'id',
     'account code',
     'gl code',
+    'الرمز',
+    'رقم البند',
   ],
   category: [
     'category',
@@ -37,6 +145,7 @@ const FIELD_SYNONYMS = {
     'heading',
     'budget line',
     'main category',
+    'الفئة',
   ],
   description: [
     'description',
@@ -51,6 +160,8 @@ const FIELD_SYNONYMS = {
     'narrative',
     'expense description',
     'budget item',
+    'الوصف',
+    'البيان',
   ],
   type: [
     'type',
@@ -63,6 +174,7 @@ const FIELD_SYNONYMS = {
     'classification',
     'expense type',
     'category type',
+    'النوع',
   ],
   unit: [
     'unit',
@@ -72,6 +184,7 @@ const FIELD_SYNONYMS = {
     'unit type',
     'measure',
     'basis',
+    'الوحدة',
   ],
   quantity: [
     'quantity',
@@ -88,6 +201,9 @@ const FIELD_SYNONYMS = {
     'number',
     'num',
     'qnty',
+    'الكمية',
+    'العدد',
+    'عدد الوحدات',
   ],
   months: [
     'months',
@@ -104,6 +220,13 @@ const FIELD_SYNONYMS = {
     'time',
     'mths',
     'mos',
+    'الأشهر',
+    'عدد الأشهر',
+    'الشهور',
+    'عدد الشهور',
+    'المدة',
+    'المدة (شهر)',
+    'المدة بالأشهر',
   ],
   percentCharged: [
     '% charged',
@@ -128,6 +251,7 @@ const FIELD_SYNONYMS = {
     'fte %',
     'share %',
     '% share',
+    'نسبة التحميل',
   ],
   unitCost: [
     'unit cost',
@@ -141,6 +265,11 @@ const FIELD_SYNONYMS = {
     'monthly cost',
     'unit amount',
     'unit value',
+    'تكلفة الوحدة',
+    'سعر الوحدة',
+    'كلفة الوحدة',
+    'التكلفة للوحدة',
+    'السعر',
   ],
   total: [
     'total',
@@ -156,16 +285,33 @@ const FIELD_SYNONYMS = {
     'value',
     'total usd',
     'total budget',
+    'الإجمالي',
+    'المجموع',
+    'التكلفة الإجمالية',
+    'المبلغ',
+    'التكلفة الكلية',
+    'الكلفة الإجمالية',
   ],
 };
 
 function normalizeHeader(value) {
-  return String(value ?? '')
+  return normalizeArabicText(
+    String(value ?? '')
+      .replace(BIDI_MARKS_RE, '')
+      .replace(/\u066A/g, '%')
+  )
     .toLowerCase()
     .replace(/[_/\\\-().]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
+
+const NORMALIZED_FIELD_SYNONYMS = Object.fromEntries(
+  Object.entries(FIELD_SYNONYMS).map(([field, syns]) => [
+    field,
+    syns.map((syn) => normalizeHeader(syn)),
+  ])
+);
 
 export function validateFile({ name = '', size = 0 } = {}) {
   const lower = String(name).trim().toLowerCase();
@@ -293,7 +439,7 @@ export function parseCsvText(rawText, delimiter = null) {
 }
 
 function stripNumericDecorators(raw) {
-  let str = String(raw).trim();
+  let str = String(raw).replace(BIDI_MARKS_RE, '').trim();
   let negative = false;
 
   if (str.startsWith('(') && str.endsWith(')')) {
@@ -305,6 +451,7 @@ function stripNumericDecorators(raw) {
     .replace(/\u00A0/g, ' ')
     .replace(/[$€£¥₹₱₦]/g, '')
     .replace(/\b[A-Za-z]{3}\b/g, '')
+    .replace(ARABIC_CURRENCY_RE, '$1')
     .replace(/\s+/g, '');
 
   return { str, negative };
@@ -323,7 +470,7 @@ export function parseNumber(value, numberFormat = 'auto') {
     return null;
   }
 
-  const trimmed = String(value).trim();
+  const trimmed = String(value).replace(BIDI_MARKS_RE, '').trim();
   if (trimmed === '') {
     return null;
   }
@@ -333,8 +480,11 @@ export function parseNumber(value, numberFormat = 'auto') {
     return null;
   }
 
-  const { str: rawStr, negative } = stripNumericDecorators(trimmed);
+  const hasArabicSep = ARABIC_SEP_RE.test(trimmed);
+  const normalizedDigits = normalizeArabicDigits(trimmed);
+  const { str: rawStr, negative } = stripNumericDecorators(normalizedDigits);
   let str = rawStr;
+  const effectiveFormat = hasArabicSep ? 'dot-decimal' : numberFormat;
 
   if (str === '' || str === '-' || str === '+') {
     return null;
@@ -347,7 +497,7 @@ export function parseNumber(value, numberFormat = 'auto') {
   const hasDot = str.includes('.');
   const hasComma = str.includes(',');
 
-  if (numberFormat === 'comma-decimal') {
+  if (effectiveFormat === 'comma-decimal') {
     if (hasDot && hasComma && str.lastIndexOf('.') > str.lastIndexOf(',')) {
       return null;
     }
@@ -358,7 +508,7 @@ export function parseNumber(value, numberFormat = 'auto') {
       return null;
     }
     str = str.replace(/\./g, '').replace(',', '.');
-  } else if (numberFormat === 'dot-decimal') {
+  } else if (effectiveFormat === 'dot-decimal') {
     if (hasDot && hasComma && str.lastIndexOf(',') > str.lastIndexOf('.')) {
       return null;
     }
@@ -414,16 +564,19 @@ export function parsePercentCharged(value, numberFormat = 'auto') {
     }
     return value > 1 ? value / 100 : value;
   }
-  const str = String(value).trim();
-  if (str === '' || /^[-–—]+$/.test(str) || /^(n\/?a|none|null|tbd|nil)$/i.test(str)) {
+  const rawStr = String(value).replace(BIDI_MARKS_RE, '').trim();
+  if (rawStr === '' || /^[-–—]+$/.test(rawStr) || /^(n\/?a|none|null|tbd|nil)$/i.test(rawStr)) {
     return null;
   }
+  const hasArabicSep = ARABIC_SEP_RE.test(rawStr);
+  const str = normalizeArabicDigits(rawStr);
+  const effectiveFormat = hasArabicSep ? 'dot-decimal' : numberFormat;
   if (str.endsWith('%')) {
     const inner = str.slice(0, -1).trim();
-    const num = parseNumber(inner, numberFormat);
+    const num = parseNumber(inner, effectiveFormat);
     return num !== null ? num / 100 : null;
   }
-  const num = parseNumber(str, numberFormat);
+  const num = parseNumber(str, effectiveFormat);
   if (num === null) {
     return null;
   }
@@ -431,17 +584,22 @@ export function parsePercentCharged(value, numberFormat = 'auto') {
 }
 
 export function parseRulePercent(value) {
-  if (value === null || value === undefined || String(value).trim() === '') {
+  if (value === null || value === undefined) {
     return { empty: true, valid: true, value: null };
   }
-  let str = String(value).trim();
+  const rawStr = String(value).replace(BIDI_MARKS_RE, '').trim();
+  if (rawStr === '') {
+    return { empty: true, valid: true, value: null };
+  }
+  const hasArabicSep = ARABIC_SEP_RE.test(rawStr);
+  let str = normalizeArabicDigits(rawStr);
   if (str.endsWith('%')) {
     str = str.slice(0, -1).trim();
   }
   if (str === '') {
     return { empty: false, valid: false, value: null };
   }
-  const num = parseNumber(str, 'auto');
+  const num = parseNumber(str, hasArabicSep ? 'dot-decimal' : 'auto');
   if (num === null || !Number.isFinite(num) || num < 0 || num > 100) {
     return { empty: false, valid: false, value: null };
   }
@@ -449,7 +607,7 @@ export function parseRulePercent(value) {
 }
 
 export function parseRuleAmount(value) {
-  if (value === null || value === undefined || String(value).trim() === '') {
+  if (value === null || value === undefined) {
     return { empty: true, valid: true, value: null };
   }
 
@@ -464,7 +622,12 @@ export function parseRuleAmount(value) {
     return { empty: false, valid: false, value: null };
   }
 
-  const trimmed = String(value).trim();
+  const rawTrimmed = String(value).replace(BIDI_MARKS_RE, '').trim();
+  if (rawTrimmed === '') {
+    return { empty: true, valid: true, value: null };
+  }
+  const hasArabicSep = ARABIC_SEP_RE.test(rawTrimmed);
+  const trimmed = normalizeArabicDigits(rawTrimmed);
   if (trimmed === '' || trimmed.includes('%') || trimmed.includes('(') || trimmed.includes(')') || trimmed.includes('-')) {
     return { empty: false, valid: false, value: null };
   }
@@ -473,6 +636,7 @@ export function parseRuleAmount(value) {
     .replace(/\u00A0/g, ' ')
     .replace(/[$€£¥₹₱₦]/g, '')
     .replace(/\b[A-Za-z]{3}\b/g, '')
+    .replace(ARABIC_CURRENCY_RE, '$1')
     .replace(/\s+/g, '');
 
   if (str.startsWith('+')) {
@@ -487,7 +651,18 @@ export function parseRuleAmount(value) {
   const hasComma = str.includes(',');
   let normalized = str;
 
-  if (hasDot && hasComma) {
+  if (hasArabicSep) {
+    if (hasDot && hasComma && str.lastIndexOf(',') > str.lastIndexOf('.')) {
+      return { empty: false, valid: false, value: null };
+    }
+    if ((str.match(/\./g) || []).length > 1) {
+      return { empty: false, valid: false, value: null };
+    }
+    if (hasComma && !/^\d{1,3}(,\d{3})*(\.\d+)?$/.test(str)) {
+      return { empty: false, valid: false, value: null };
+    }
+    normalized = str.replace(/,/g, '');
+  } else if (hasDot && hasComma) {
     if (str.lastIndexOf(',') > str.lastIndexOf('.')) {
       if (!/^\d{1,3}(\.\d{3})+,\d+$/.test(str)) {
         return { empty: false, valid: false, value: null };
@@ -556,15 +731,30 @@ export function detectNumberFormat(
       if (typeof raw !== 'string') {
         continue;
       }
-      let trimmed = raw.trim();
-      if (trimmed === '' || /^[-–—]+$/.test(trimmed) || /^(n\/?a|none|null|tbd|nil)$/i.test(trimmed)) {
+      const rawTrimmed = raw.replace(BIDI_MARKS_RE, '').trim();
+      if (rawTrimmed === '' || /^[-–—]+$/.test(rawTrimmed) || /^(n\/?a|none|null|tbd|nil)$/i.test(rawTrimmed)) {
         continue;
       }
+      const hasArabicSep = ARABIC_SEP_RE.test(rawTrimmed);
+      let trimmed = normalizeArabicDigits(rawTrimmed);
       if (field === 'percentCharged' && trimmed.endsWith('%')) {
         trimmed = trimmed.slice(0, -1).trim();
       }
       const { str } = stripNumericDecorators(trimmed);
       if (!/^[+-]?[\d.,]+$/.test(str)) {
+        continue;
+      }
+
+      if (hasArabicSep) {
+        const hasDotSep = str.includes('.');
+        const hasCommaSep = str.includes(',');
+        const validDotDecimal =
+          !(hasDotSep && hasCommaSep && str.lastIndexOf(',') > str.lastIndexOf('.')) &&
+          (str.match(/\./g) || []).length <= 1 &&
+          (!hasCommaSep || /^[+-]?\d{1,3}(,\d{3})*(\.\d+)?$/.test(str));
+        if (validDotDecimal) {
+          dotEvidence += 1;
+        }
         continue;
       }
 
@@ -767,7 +957,7 @@ function analyzeColumnCells(matrix, headerRowIndex, colCount) {
         }
         continue;
       }
-      const trimmed = String(raw).trim();
+      const trimmed = String(raw).replace(BIDI_MARKS_RE, '').trim();
       if (
         trimmed === '' ||
         /^[-–—]+$/.test(trimmed) ||
@@ -776,7 +966,8 @@ function analyzeColumnCells(matrix, headerRowIndex, colCount) {
         continue;
       }
 
-      const isPctLiteral = /^[+-]?\s*\d[\d.,\s]*%\s*$/.test(trimmed);
+      const normalizedDigits = normalizeArabicDigits(trimmed);
+      const isPctLiteral = /^[+-]?\s*\d[\d.,\s]*%\s*$/.test(normalizedDigits);
       const isNumberCell = isPctLiteral
         ? parsePercentCharged(trimmed, 'auto') !== null ||
           parsePercentCharged(trimmed, 'comma-decimal') !== null
@@ -805,26 +996,45 @@ function synonymScore(headerText, field) {
     return 0;
   }
 
-  const looksLikePercentField = /%|percent|pct|loe|effort|allocation|charged/.test(norm);
+  const looksLikePercentField =
+    /%|percent|pct|loe|effort|allocation|charged/.test(norm) ||
+    hasAnyArabicWord(norm, ['نسبه', 'تحميل']);
 
   // Disambiguate overlapping terms cleanly.
   if (
     field === 'unit' &&
     (/\b(costs?|prices?|rates?|amounts?|values?)\b/.test(norm) ||
-      /(?:^|\s)#|\b(qty|quantity|qnty|number|num|no|count)\b/.test(norm))
+      /(?:^|\s)#|\b(qty|quantity|qnty|number|num|no|count)\b/.test(norm) ||
+      hasAnyArabicWord(norm, ['تكلفه', 'كلفه', 'سعر', 'قيمه', 'مبلغ', 'كميه', 'عدد']))
   ) {
     return 0;
   }
-  if (field === 'total' && /\b(unit|per unit)\b/.test(norm)) {
+  if (
+    field === 'total' &&
+    (/\b(unit|per unit)\b/.test(norm) || hasAnyArabicWord(norm, ['وحده', 'للوحده']))
+  ) {
     return 0;
   }
   if (
     field === 'category' &&
-    (/\btype\b/.test(norm) || /\b(description|desc|item|details|narrative|particulars)\b/.test(norm))
+    (/\btype\b/.test(norm) ||
+      /\b(description|desc|item|details|narrative|particulars)\b/.test(norm) ||
+      hasAnyArabicWord(norm, ['نوع', 'وصف', 'بيان']))
   ) {
     return 0;
   }
-  if (field === 'description' && /\b(code|ref|id)\b/.test(norm) && !/\bdesc/.test(norm)) {
+  if (
+    field === 'description' &&
+    (/\b(code|ref|id)\b/.test(norm) || hasAnyArabicWord(norm, ['رمز', 'رقم'])) &&
+    !/\bdesc/.test(norm) &&
+    !hasAnyArabicWord(norm, ['وصف', 'بيان'])
+  ) {
+    return 0;
+  }
+  if (
+    field === 'quantity' &&
+    hasAnyArabicWord(norm, ['اشهر', 'شهور', 'شهر', 'مده', 'بالاشهر', 'بالشهور'])
+  ) {
     return 0;
   }
   if (field === 'months' && looksLikePercentField) {
@@ -837,7 +1047,7 @@ function synonymScore(headerText, field) {
     return 0;
   }
 
-  const synonyms = FIELD_SYNONYMS[field] || [];
+  const synonyms = NORMALIZED_FIELD_SYNONYMS[field] || [];
   let best = 0;
 
   for (const syn of synonyms) {
@@ -849,6 +1059,15 @@ function synonymScore(headerText, field) {
     } else if (norm.length >= 4 && syn.includes(norm)) {
       best = Math.max(best, 55);
     }
+  }
+
+  if (
+    field === 'unitCost' &&
+    best === 0 &&
+    hasAnyArabicWord(norm, ['سعر']) &&
+    !hasAnyArabicWord(norm, ['اجمالي', 'اجماليه', 'كلي', 'كليه', 'مجموع'])
+  ) {
+    best = Math.max(best, 72 - Math.min(20, Math.abs(norm.length - 3)));
   }
 
   return best;

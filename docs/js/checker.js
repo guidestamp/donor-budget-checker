@@ -1,6 +1,8 @@
 import { en, t } from './i18n/en.js';
 import {
   detectNumberFormat,
+  normalizeArabicText,
+  normalizeArabicWithPositions,
   parseNumber,
   parsePercentCharged,
   parseRuleAmount,
@@ -10,13 +12,37 @@ import {
 const TOLERANCE = 1;
 const EPS = 1e-9;
 
+const ARABIC_SCRIPT_RE = /[\u0600-\u06FF]/;
+const ARABIC_NON_LETTER_BEFORE = '(?:^|[^\\u0621-\\u064A])';
+const ARABIC_NON_LETTER_AFTER = '(?=$|[^\\u0621-\\u064A])';
+
 const EXPLICIT_GRAND_TOTAL_PATTERNS = [
   /^grand\s*total\b/i,
   /^total\s+(project\s+)?(budget|cost|costs|grant|expenditure)\b/i,
   /^(overall\s+total|budget\s+total|project\s+total|grant\s+total)\s*:?$/i,
 ];
 
+const GRAND_TOTAL_3A_AR_PATTERN = new RegExp(
+  `^(?:اجمالي\\s+عام|مجموع\\s+كلي)${ARABIC_NON_LETTER_AFTER}`
+);
+
+const EXPLICIT_GRAND_TOTAL_AR_PATTERNS = [
+  new RegExp(`^اجمالي\\s+عام${ARABIC_NON_LETTER_AFTER}`),
+  new RegExp(`^مجموع\\s+كلي${ARABIC_NON_LETTER_AFTER}`),
+  new RegExp(`^اجمالي\\s+موازنه${ARABIC_NON_LETTER_AFTER}`),
+  new RegExp(
+    `^ت?كلفه\\s+(?:اجماليه|كليه)(?:\\s+(?:للمشروع|للموازنه|للميزانيه|للمنحه))?\\s*(?:\\([^)]*\\))?\\s*:?$`
+  ),
+  new RegExp(
+    `^(?:اجمالي|مجموع|ت?كلفه)\\s+(?:(?:تكاليف|نفقات|مصاريف|مصروفات)\\s+)?مباشره?\\s+(?:و\\s*(?:ال)?غير|او\\s+غير|[\\/&+]\\s*غير)\\s+مباشره?${ARABIC_NON_LETTER_AFTER}`
+  ),
+];
+
 const BARE_TOTAL_PATTERN = /^total\s*:?$/i;
+const BARE_TOTAL_AR_PATTERN = /^(?:اجمالي|مجموع)\s*:?$/;
+const TOTAL_WORD_AR_PATTERN = new RegExp(
+  `${ARABIC_NON_LETTER_BEFORE}(?:اجمالي|مجموع|ت?كلفه\\s+(?:اجماليه|كليه))${ARABIC_NON_LETTER_AFTER}`
+);
 
 const SUBTOTAL_LABEL_PATTERNS = [
   /\bsub[\s-]*total\b/i,
@@ -24,29 +50,96 @@ const SUBTOTAL_LABEL_PATTERNS = [
   /\b(category|section|direct\s+costs?)\s+total\b/i,
 ];
 
+const SUBTOTAL_LABEL_AR_PATTERNS = [
+  new RegExp(`${ARABIC_NON_LETTER_BEFORE}مجموع\\s+فرعي${ARABIC_NON_LETTER_AFTER}`),
+  new RegExp(`${ARABIC_NON_LETTER_BEFORE}اجمالي\\s+تكاليف\\s+مباشره${ARABIC_NON_LETTER_AFTER}`),
+  new RegExp(`^اجمالي${ARABIC_NON_LETTER_AFTER}`),
+  new RegExp(`^مجموع${ARABIC_NON_LETTER_AFTER}`),
+  new RegExp(`^ت?كلفه\\s+(?:اجماليه|كليه)${ARABIC_NON_LETTER_AFTER}`),
+];
+
+const SECTION_TOTAL_3B_EXCLUDE_AR_PATTERN = new RegExp(
+  `${ARABIC_NON_LETTER_BEFORE}(?:مجموع\\s+فرعي|(?:اجمالي|مجموع)\\s+(?:قسم|فئه|مجموعه))${ARABIC_NON_LETTER_AFTER}`
+);
+
 const OVERHEAD_TYPE_PATTERN =
   /\b(overhead|indirect|icr|nicra|admin(?:istrative)?\s+fee|management\s+fee|support\s+costs?|psc|program(?:me)?\s+support)\b/i;
 
+const OVERHEAD_TYPE_AR_PATTERN = new RegExp(
+  `${ARABIC_NON_LETTER_BEFORE}(?:غير\\s+مباشره?|تكاليف\\s+غير\\s+مباشره|مصاريف\\s+اداريه|نفقات\\s+اداريه)${ARABIC_NON_LETTER_AFTER}`
+);
+
 const DIRECT_TYPE_PATTERN = /\b(direct|program(?:me)?|activity|project)\b/i;
+
+const DIRECT_TYPE_AR_PATTERN = new RegExp(
+  `${ARABIC_NON_LETTER_BEFORE}(?:مباشره?|برنامج|برامج|نشاط|انشطه|مشروع)${ARABIC_NON_LETTER_AFTER}`
+);
+
+const DIRECT_AND_INDIRECT_AR_PATTERN = new RegExp(
+  `${ARABIC_NON_LETTER_BEFORE}مباشره?\\s+(?:و\\s*(?:ال)?غير|او\\s+غير|[\\/&+]\\s*غير)\\s+مباشره?${ARABIC_NON_LETTER_AFTER}`
+);
+
+const DIRECT_AR_PATTERN = new RegExp(
+  `${ARABIC_NON_LETTER_BEFORE}مباشره?${ARABIC_NON_LETTER_AFTER}`
+);
+const INDIRECT_AR_PATTERN = new RegExp(
+  `${ARABIC_NON_LETTER_BEFORE}(?:و(?:ال)?)?غير\\s+مباشره?${ARABIC_NON_LETTER_AFTER}`
+);
 
 const JOB_TITLE_PATTERN =
   /\b(assistant|officer|manager|coordinator|specialist|clerk|director|staff|salary|salaries|consultant|driver|guard|cleaner|worker|technician|intern|advisor|adviser|lead|accountant|engineer|trainer|nurse|doctor)\b/i;
 
+const JOB_TITLE_AR_PATTERN = new RegExp(
+  `${ARABIC_NON_LETTER_BEFORE}(?:موظف(?:ه|ين|ون|ات)?|مساعد(?:ه|ين|ون|ات)?|ضابط(?:ه|ين|ون|ات)?|مس[ؤئ]ول(?:ه|ين|ون|ات)?|مدير(?:ه|ين|ون|ات)?|مدراء|منسق(?:ه|ين|ون|ات)?|اخصائي(?:ه|ين|ون|ات)?|اختصاصي(?:ه|ين|ون|ات)?|كاتب(?:ه|ين|ون)?|سكرتير(?:ه)?|مشرف(?:ه|ين|ون|ات)?|رئيس(?:ه)?|كادر|كوادر|طاقم|راتب|رواتب|مرتب(?:ات)?|اجر|اجور|مستشار(?:ه|ين|ون|ات)?|استشاري(?:ه|ين|ون|ات)?|خبير(?:ه)?|خبراء|محاسب(?:ه|ين|ون|ات)?|مدقق(?:ه|ين|ون)?|سائق(?:ه|ين|ون)?|حارس(?:ه)?|حراس|عامل(?:ه|ين|ون|ات)?|عمال|فني(?:ه|ين|ون|ات)?|متدرب(?:ه|ين|ون|ات)?|مهندس(?:ه|ين|ون|ات)?|مدرب(?:ه|ين|ون|ات)?|ممرض(?:ه|ين|ون|ات)?|طبيب(?:ه)?|اطباء|مترجم(?:ه|ين|ون|ات)?|باحث(?:ه|ين|ون|ات)?)${ARABIC_NON_LETTER_AFTER}`
+);
+
+const PCT_NUMBER = '[\\d\\u0660-\\u0669]+(?:[.,\\u066B][\\d\\u0660-\\u0669]+)?';
+const PCT_TOKEN = `(?:${PCT_NUMBER}\\s*[%\\u066A]|[%\\u066A]\\s*${PCT_NUMBER})`;
+const OPTIONAL_PERCENT_SUFFIX = `(?:(?:\\s+|\\s*[-–—:]\\s*)${PCT_TOKEN}|\\s*(?:[-–—:]\\s*)?(?:\\(\\s*${PCT_TOKEN}\\s*\\)|\\[\\s*${PCT_TOKEN}\\s*\\]))?`;
+
 const OVERHEAD_LABEL_PATTERNS = [
-  /\boverhead\b/i,
+  /\boverheads?\b/i,
   /\bindirect\s+(costs?|expenses?|rates?|overhead|percent(?:age)?)\b/i,
   /\b(icr|nicra|psc)\b/i,
   /\badmin(?:istrative)?\s+(costs?|fees?|overhead|expenses?|rates?|percent(?:age)?)\b/i,
-  /\b(program(?:me)?\s+)?support\s+costs?\b/i,
+  new RegExp(`^(?:program(?:me)?\\s+)?support\\s+costs?${OPTIONAL_PERCENT_SUFFIX}$`, 'i'),
   /\bprogram(?:me)?\s+support\b/i,
+  /\bindirect\s+support\s+costs?\b/i,
   /\bmanagement\s+fees?\b/i,
 ];
+
+const OVERHEAD_LABEL_AR_PATTERNS = [
+  new RegExp(
+    `${ARABIC_NON_LETTER_BEFORE}(?:تكاليف|مصاريف|نفقات|مصروفات)\\s+غير\\s+مباشره${ARABIC_NON_LETTER_AFTER}`
+  ),
+  new RegExp(
+    `${ARABIC_NON_LETTER_BEFORE}(?:تكاليف|مصاريف|نفقات|مصروفات|رسوم|اعباء)\\s+اداريه${ARABIC_NON_LETTER_AFTER}`
+  ),
+  new RegExp(`${ARABIC_NON_LETTER_BEFORE}رسوم\\s+اداره${ARABIC_NON_LETTER_AFTER}`),
+  new RegExp(`^تكاليف\\s+دعم(?:\\s+(?:برامج|اداري))?${OPTIONAL_PERCENT_SUFFIX}$`),
+  new RegExp(`${ARABIC_NON_LETTER_BEFORE}تكاليف\\s+دعم\\s+(?:برامج|برنامج)${ARABIC_NON_LETTER_AFTER}`),
+  new RegExp(
+    `${ARABIC_NON_LETTER_BEFORE}(?:نفقات|مصاريف|مصروفات)\\s+(?:عامه|عموميه)\\s+و\\s*(?:ال)?اداريه${ARABIC_NON_LETTER_AFTER}`
+  ),
+];
+
+const RATE_WORD_AR_PATTERN = new RegExp(
+  `${ARABIC_NON_LETTER_BEFORE}(?:نسبه|مئويه|معدل)${ARABIC_NON_LETTER_AFTER}`
+);
 
 const VAGUE_PATTERN =
   /\b(miscellaneous|misc|other|sundry|lump[\s-]*sum|lumpsum|various)\b/i;
 
+const VAGUE_AR_PATTERN = new RegExp(
+  `${ARABIC_NON_LETTER_BEFORE}(متنوعه|اخري|نثريات|نثريه|متفرقات|متفرقه|مبلغ\\s+مقطوع)${ARABIC_NON_LETTER_AFTER}`
+);
+
 const COST_TO_QUESTION_PATTERN =
   /\b(alcohol(?:ic)?|entertainment|gifts?|fines?|penalt(?:y|ies)|interest|bad\s+debts?|lobby(?:ing)?|fund[\s-]*raising|contingenc(?:y|ies))\b/i;
+
+const COST_TO_QUESTION_AR_PATTERN = new RegExp(
+  `${ARABIC_NON_LETTER_BEFORE}(ترفيه|هدايا|غرامات|فوائد|ديون\\s+معدومه|جمع\\s+تبرعات|احتياطي\\s+طوارئ)${ARABIC_NON_LETTER_AFTER}`
+);
 
 const DOUBLE_COUNT_PATTERN =
   /\b(head\s+office|hq\s+(rent|utilities|admin(?:istration|istrative)?|overhead|support|staff|costs?)|headquarters\s+(rent|utilities|admin(?:istration|istrative)?|overhead|support|staff|costs?)|general\s+admin(?:istration|istrative)?|general\s+overhead|indirect\s+(costs?|overhead|expenses?)|core\s+(admin(?:istration)?|overhead|management)|office\s+overhead|management\s+fee)\b/i;
@@ -59,7 +152,60 @@ function cleanText(value) {
   if (value === null || value === undefined) {
     return '';
   }
-  return String(value).replace(/\s+/g, ' ').trim();
+  return String(value)
+    .replace(/[\u200E\u200F]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeCode(value) {
+  const cleaned = cleanText(value);
+  if (!/[\u0660-\u0669]/.test(cleaned)) {
+    return cleaned;
+  }
+  return cleaned
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/(\d)\u066B(?=\d)/g, '$1.');
+}
+
+function normalizeComparable(text) {
+  return normalizeArabicText(cleanText(text).toLowerCase());
+}
+
+function matchArabicTerm(text, pattern) {
+  if (!text || !ARABIC_SCRIPT_RE.test(text)) {
+    return null;
+  }
+  const { text: normText, starts, ends } = normalizeArabicWithPositions(text);
+  const match = normText.match(pattern);
+  if (!match) {
+    return null;
+  }
+  const captured = match[1] ?? match[0];
+  const offset =
+    match[1] !== undefined ? match.index + match[0].indexOf(match[1]) : match.index;
+  if (offset >= 0 && offset + captured.length <= starts.length && captured.length > 0) {
+    return text.slice(starts[offset], ends[offset + captured.length - 1]);
+  }
+  return captured;
+}
+
+function isArabicDirectOnlyLabel(text) {
+  if (!text || !ARABIC_SCRIPT_RE.test(text)) {
+    return false;
+  }
+  const norm = normalizeArabicText(text);
+  return DIRECT_AR_PATTERN.test(norm) && !INDIRECT_AR_PATTERN.test(norm);
+}
+
+function isGrandTotal3aText(text) {
+  if (!text) {
+    return false;
+  }
+  if (/^grand\s*total\b/i.test(text)) {
+    return true;
+  }
+  return ARABIC_SCRIPT_RE.test(text) && GRAND_TOTAL_3A_AR_PATTERN.test(normalizeArabicText(text));
 }
 
 export function stripLeadingNumbering(text) {
@@ -67,11 +213,15 @@ export function stripLeadingNumbering(text) {
   if (!s) {
     return '';
   }
-  if (/^(?:\(\d+(?:\.\d+)*\)|\d+(?:\.\d+)*[.):]|\([A-Za-z]\)|[A-Za-z][.)])$/.test(s)) {
+  if (
+    /^(?:\([\d\u0660-\u0669]+(?:[.\u066B][\d\u0660-\u0669]+)*\)|[\d\u0660-\u0669]+(?:[.\u066B][\d\u0660-\u0669]+)*[.):]|\([A-Za-z]\)|[A-Za-z][.)])$/.test(
+      s
+    )
+  ) {
     return '';
   }
   s = s.replace(
-    /^(?:\(\d+(?:\.\d+)*\)|\d+(?:\.\d+)+[.):]?|\d+[.):]|(?:\([A-Za-z]\)|[A-Za-z][.)])|(?:\([ivxlcdm]{1,6}\)|[ivxlcdm]{1,6}[.)]))\s+/i,
+    /^(?:\([\d\u0660-\u0669]+(?:[.\u066B][\d\u0660-\u0669]+)*\)|[\d\u0660-\u0669]+(?:[.\u066B][\d\u0660-\u0669]+)+[.):]?|[\d\u0660-\u0669]+[.):]|(?:\([A-Za-z]\)|[A-Za-z][.)])|(?:\([ivxlcdm]{1,6}\)|[ivxlcdm]{1,6}[.)]))\s+/i,
     ''
   );
   s = s.replace(/^[-–—:]\s+/, '');
@@ -86,7 +236,7 @@ function getCell(row, colIndex) {
 }
 
 function normalizeDescription(text) {
-  return cleanText(text).toLowerCase();
+  return normalizeComparable(text);
 }
 
 export function formatAmount(value, currency = '') {
@@ -157,28 +307,57 @@ function rowHasAnyContent(row) {
   return row.some((cell) => cleanText(cell) !== '');
 }
 
-function isExplicitGrandTotalRow(textCells, code) {
-  if (
-    code &&
-    !EXPLICIT_GRAND_TOTAL_PATTERNS.some((re) => re.test(code)) &&
-    !BARE_TOTAL_PATTERN.test(code)
-  ) {
+function isExplicitGrandTotalText(text) {
+  if (!text) {
     return false;
   }
-  return textCells.some((txt) => EXPLICIT_GRAND_TOTAL_PATTERNS.some((re) => re.test(txt)));
+  if (EXPLICIT_GRAND_TOTAL_PATTERNS.some((re) => re.test(text))) {
+    return true;
+  }
+  if (!ARABIC_SCRIPT_RE.test(text)) {
+    return false;
+  }
+  const norm = normalizeArabicText(text);
+  return EXPLICIT_GRAND_TOTAL_AR_PATTERNS.some((re) => re.test(norm));
+}
+
+function isBareTotalText(text) {
+  if (!text) {
+    return false;
+  }
+  if (BARE_TOTAL_PATTERN.test(text)) {
+    return true;
+  }
+  if (!ARABIC_SCRIPT_RE.test(text)) {
+    return false;
+  }
+  return BARE_TOTAL_AR_PATTERN.test(normalizeArabicText(text));
+}
+
+function isExplicitGrandTotalRow(textCells, code) {
+  if (code && !isExplicitGrandTotalText(code) && !isBareTotalText(code)) {
+    return false;
+  }
+  return textCells.some((txt) => isExplicitGrandTotalText(txt));
 }
 
 function isBareTotalRow(textCells, code) {
-  if (code && !BARE_TOTAL_PATTERN.test(code)) {
+  if (code && !isBareTotalText(code)) {
     return false;
   }
-  return textCells.length > 0 && textCells.every((txt) => BARE_TOTAL_PATTERN.test(txt));
+  return textCells.length > 0 && textCells.every((txt) => isBareTotalText(txt));
 }
 
 function isSubtotalLabelText(textCells) {
   for (const text of textCells) {
     if (SUBTOTAL_LABEL_PATTERNS.some((re) => re.test(text))) {
       return true;
+    }
+    if (ARABIC_SCRIPT_RE.test(text)) {
+      const norm = normalizeArabicText(text);
+      if (SUBTOTAL_LABEL_AR_PATTERNS.some((re) => re.test(norm))) {
+        return true;
+      }
     }
   }
   return false;
@@ -194,7 +373,20 @@ function looksLikeOverheadLabel(text) {
   if (JOB_TITLE_PATTERN.test(text)) {
     return false;
   }
-  return OVERHEAD_LABEL_PATTERNS.some((re) => re.test(text));
+  if (OVERHEAD_LABEL_PATTERNS.some((re) => re.test(text))) {
+    return true;
+  }
+  if (ARABIC_SCRIPT_RE.test(text)) {
+    const norm = normalizeArabicText(text);
+    if (DIRECT_AND_INDIRECT_AR_PATTERN.test(norm)) {
+      return false;
+    }
+    if (JOB_TITLE_AR_PATTERN.test(norm)) {
+      return false;
+    }
+    return OVERHEAD_LABEL_AR_PATTERNS.some((re) => re.test(norm));
+  }
+  return false;
 }
 
 function classifyLineType(typeText, description, category, code) {
@@ -204,6 +396,19 @@ function classifyLineType(typeText, description, category, code) {
     }
     if (DIRECT_TYPE_PATTERN.test(typeText)) {
       return 'direct';
+    }
+    if (ARABIC_SCRIPT_RE.test(typeText)) {
+      const normType = normalizeArabicText(typeText);
+      if (
+        !DIRECT_AND_INDIRECT_AR_PATTERN.test(normType) &&
+        (OVERHEAD_TYPE_AR_PATTERN.test(normType) ||
+          OVERHEAD_LABEL_AR_PATTERNS.some((re) => re.test(normType)))
+      ) {
+        return 'overhead';
+      }
+      if (DIRECT_TYPE_AR_PATTERN.test(normType)) {
+        return 'direct';
+      }
     }
   }
   const cleanDesc = stripLeadingNumbering(description);
@@ -238,7 +443,11 @@ function collectContiguousDirectLines(entries, startIdx, step) {
     }
     if (group.length > 0) {
       const ref = group[0];
-      if (ref.category && item.category && item.category.toLowerCase() !== ref.category.toLowerCase()) {
+      if (
+        ref.category &&
+        item.category &&
+        normalizeComparable(item.category) !== normalizeComparable(ref.category)
+      ) {
         break;
       }
       const refRoot = codePrefixRoot(ref.code);
@@ -287,7 +496,7 @@ function findSectionLinesForLabelSubtotal(sub, entries, idx, budgetLines) {
     .filter(Boolean)
     .join(' ');
 
-  if (/\bdirect\b/i.test(labelText)) {
+  if (/\bdirect\b/i.test(labelText) || isArabicDirectOnlyLabel(labelText)) {
     return budgetLines.filter((l) => l.lineType === 'direct');
   }
 
@@ -298,13 +507,13 @@ function findSectionLinesForLabelSubtotal(sub, entries, idx, budgetLines) {
       categories.add(line.category);
     }
   }
-  const lowerLabel = labelText.toLowerCase();
+  const lowerLabel = normalizeComparable(labelText);
   const matchedCategories = [...categories].filter((cat) =>
-    lowerLabel.includes(cat.toLowerCase())
+    lowerLabel.includes(normalizeComparable(cat))
   );
   if (matchedCategories.length === 1) {
-    const targetCat = matchedCategories[0].toLowerCase();
-    return budgetLines.filter((l) => l.category.toLowerCase() === targetCat);
+    const targetCat = normalizeComparable(matchedCategories[0]);
+    return budgetLines.filter((l) => normalizeComparable(l.category) === targetCat);
   }
 
   // Fall back to contiguous budget lines directly above, else directly below.
@@ -380,7 +589,7 @@ export function runBudgetChecks({
     }
 
     const excelRow = i + 1;
-    const code = cleanText(getCell(row, mapping.code));
+    const code = normalizeCode(getCell(row, mapping.code));
     const category = cleanText(getCell(row, mapping.category));
     const description = cleanText(getCell(row, mapping.description));
     const typeText = cleanText(getCell(row, mapping.type));
@@ -420,6 +629,10 @@ export function runBudgetChecks({
     const lineType = classifyLineType(typeText, description, category, code);
 
     // Fix 5: Overhead rate row (e.g. "PSC Cost Percent 7") states a rate, not a budget line.
+    const hasRateWord =
+      /\b(percent|percentage|rate)\b/i.test(combinedStrippedText) ||
+      (ARABIC_SCRIPT_RE.test(combinedStrippedText) &&
+        RATE_WORD_AR_PATTERN.test(normalizeArabicText(combinedStrippedText)));
     if (
       lineType === 'overhead' &&
       quantity === null &&
@@ -427,7 +640,7 @@ export function runBudgetChecks({
       statedTotal !== null &&
       statedTotal >= 0 &&
       statedTotal <= 100 &&
-      /\b(percent|percentage|rate)\b/i.test(combinedStrippedText)
+      hasRateWord
     ) {
       continue;
     }
@@ -467,12 +680,12 @@ export function runBudgetChecks({
   // Fix 3: Find grand total in order (3a -> 3b -> 3c).
   let grandTotalIdx = -1;
 
-  // 3a: Last row whose stripped label starts with "Grand total".
+  // 3a: Last row whose stripped label starts with "Grand total" (or Arabic equivalent).
   for (let i = allEntries.length - 1; i >= 0; i -= 1) {
     const entry = allEntries[i];
     if (
-      entry.strippedTextCells.some((txt) => /^grand\s*total\b/i.test(txt)) ||
-      /^grand\s*total\b/i.test(entry.primaryLabel)
+      entry.strippedTextCells.some((txt) => isGrandTotal3aText(txt)) ||
+      isGrandTotal3aText(entry.primaryLabel)
     ) {
       grandTotalIdx = i;
       break;
@@ -489,17 +702,25 @@ export function runBudgetChecks({
         return false;
       }
       const label = entry.primaryLabel;
-      if (!/\btotal\b/i.test(label)) {
+      const isArabicLabel = ARABIC_SCRIPT_RE.test(label);
+      const normLabel = isArabicLabel ? normalizeArabicText(label) : '';
+      const hasTotalWord =
+        /\btotal\b/i.test(label) || (isArabicLabel && TOTAL_WORD_AR_PATTERN.test(normLabel));
+      if (!hasTotalWord) {
         return false;
       }
       if (
         /\bsub[\s-]*total\b/i.test(label) ||
         /\b(section|category|group)\s+total\b/i.test(label) ||
-        /^total\s+(?:for\s+)?(section|category|group)\b/i.test(label)
+        /^total\s+(?:for\s+)?(section|category|group)\b/i.test(label) ||
+        (isArabicLabel && SECTION_TOTAL_3B_EXCLUDE_AR_PATTERN.test(normLabel))
       ) {
         return false;
       }
-      if (/\bdirect\b/i.test(label) && !/\bindirect\b/i.test(label)) {
+      if (
+        (/\bdirect\b/i.test(label) && !/\bindirect\b/i.test(label)) ||
+        isArabicDirectOnlyLabel(label)
+      ) {
         return false;
       }
       if (entry.lineType === 'overhead') {
@@ -578,7 +799,7 @@ export function runBudgetChecks({
             if (
               ref.category &&
               prev.category &&
-              ref.category.toLowerCase() !== prev.category.toLowerCase()
+              normalizeComparable(ref.category) !== normalizeComparable(prev.category)
             ) {
               break;
             }
@@ -690,7 +911,7 @@ export function runBudgetChecks({
       skippedRowsBelowGrandTotal.push(item.excelRow);
       continue;
     }
-    if (/^grand\s*total\b/i.test(item.primaryLabel)) {
+    if (isGrandTotal3aText(item.primaryLabel)) {
       continue;
     }
     if (item.isBareTotal) {
@@ -1221,10 +1442,14 @@ export function runBudgetChecks({
 
   // Check 6: Vague lines (description or unit, NOT category alone).
   for (const line of lines) {
-    const descMatch = line.description.match(VAGUE_PATTERN);
-    const unitMatch = line.unit.match(VAGUE_PATTERN);
-    const match = descMatch || unitMatch;
-    if (!match) {
+    const descMatch =
+      line.description.match(VAGUE_PATTERN)?.[0] ||
+      matchArabicTerm(line.description, VAGUE_AR_PATTERN);
+    const unitMatch =
+      line.unit.match(VAGUE_PATTERN)?.[0] ||
+      matchArabicTerm(line.unit, VAGUE_AR_PATTERN);
+    const matchedTerm = descMatch || unitMatch;
+    if (!matchedTerm) {
       continue;
     }
     const rowLabel = rowLabelForLine(line, strings);
@@ -1239,10 +1464,10 @@ export function runBudgetChecks({
       rowBadge,
       title: t(strings, 'checks.vague.title'),
       amount: round2(Math.max(0, line.recalcTotal)),
-      matchedTerm: match[0],
+      matchedTerm,
       summary: t(strings, 'checks.vague.summary', {
         rowLabel,
-        matched: match[0],
+        matched: matchedTerm,
       }),
       action: t(strings, 'checks.vague.action'),
     });
@@ -1250,10 +1475,14 @@ export function runBudgetChecks({
 
   // Check 7: Costs to question (description or category).
   for (const line of lines) {
-    const descMatch = line.description.match(COST_TO_QUESTION_PATTERN);
-    const catMatch = line.category.match(COST_TO_QUESTION_PATTERN);
-    const match = descMatch || catMatch;
-    if (!match) {
+    const descMatch =
+      line.description.match(COST_TO_QUESTION_PATTERN)?.[0] ||
+      matchArabicTerm(line.description, COST_TO_QUESTION_AR_PATTERN);
+    const catMatch =
+      line.category.match(COST_TO_QUESTION_PATTERN)?.[0] ||
+      matchArabicTerm(line.category, COST_TO_QUESTION_AR_PATTERN);
+    const matchedTerm = descMatch || catMatch;
+    if (!matchedTerm) {
       continue;
     }
     const rowLabel = rowLabelForLine(line, strings);
@@ -1268,10 +1497,10 @@ export function runBudgetChecks({
       rowBadge,
       title: t(strings, 'checks.cost_to_question.title'),
       amount: round2(Math.max(0, line.recalcTotal)),
-      matchedTerm: match[0],
+      matchedTerm,
       summary: t(strings, 'checks.cost_to_question.summary', {
         rowLabel,
-        matched: match[0],
+        matched: matchedTerm,
       }),
       action: t(strings, 'checks.cost_to_question.action'),
     });
