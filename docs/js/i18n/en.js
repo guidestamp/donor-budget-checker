@@ -18,6 +18,11 @@ export const en = {
       'Made for NGO finance teams. No sign-in, no account, and no data leaves your device.',
   },
 
+  nav: {
+    budgetChecker: 'Donor Budget Checker',
+    indirectCostCalculator: 'Indirect Cost Calculator',
+  },
+
   steps: {
     uploadNumber: '1',
     uploadTitle: 'Load your budget',

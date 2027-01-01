@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Indirect Cost Calculator — Donor Budget Checker</title>
+    <meta
+      name="description"
+      content="Calculate NGO grant indirect costs across Base A (all direct costs), Base B (direct costs less exclusions), and Base C (share of total grant), in English and Arabic. Runs in your browser."
+    />
+    <meta name="referrer" content="no-referrer" />
+    <meta property="og:type" content="website" />
+    <meta
+      property="og:title"
+      content="Indirect Cost Calculator — Donor Budget Checker"
+    />
+    <meta
+      property="og:description"
+      content="Calculate NGO grant indirect costs across three donor bases (all direct costs, less exclusions, or share of total grant), in English and Arabic. Runs in your browser."
+    />
+    <meta property="og:url" content="https://donor-budget-checker.pages.dev/indirect-costs/" />
+    <meta property="og:image" content="https://donor-budget-checker.pages.dev/preview.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="Donor Budget Checker — Find the errors before your donor does (English and Arabic)"
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta
+      name="twitter:title"
+      content="Indirect Cost Calculator — Donor Budget Checker"
+    />
+    <meta
+      name="twitter:description"
+      content="Calculate NGO grant indirect costs across three donor bases (all direct costs, less exclusions, or share of total grant), in English and Arabic. Runs in your browser."
+    />
+    <meta name="twitter:image" content="https://donor-budget-checker.pages.dev/preview.png" />
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230F5C4D'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' fill='none' stroke='%23FFFFFF' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="../styles.css" />
+    <script type="module" src="./calculator.js"></script>
+  </head>
+  <body>
+    <div class="page-shell">
+      <header class="site-header">
+        <div class="header-inner">
+          <div class="header-top">
+            <p class="eyebrow" data-i18n="app.eyebrow"></p>
+            <div class="lang-switch" role="group" aria-label="Language / اللغة">
+              <button
+                type="button"
+                class="lang-btn is-active"
+                data-lang="en"
+                lang="en"
+                dir="ltr"
+                aria-pressed="true"
+              >
+                English
+              </button>
+              <button
+                type="button"
+                class="lang-btn"
+                data-lang="ar"
+                lang="ar"
+                dir="rtl"
+                aria-pressed="false"
+              >
+                العربية
+              </button>
+            </div>
+          </div>
+          <h1 class="site-title" data-i18n="app.title"></h1>
+          <p class="site-subtitle" data-i18n="app.subtitle"></p>
+          <div class="privacy-note" role="note">
+            <svg
+              class="privacy-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="4" y="11" width="16" height="10" rx="2" />
+              <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+            </svg>
+            <span data-i18n="app.privacyBadge"></span>
+          </div>
+          <nav class="site-nav" aria-label="Tools / الأدوات">
+            <a class="site-nav-link" href="../" data-i18n="nav.budgetChecker"></a>
+            <a class="site-nav-link is-current" href="./" aria-current="page" data-i18n="nav.indirectCostCalculator"></a>
+          </nav>
+        </div>
+      </header>
+
+      <main class="main-content">
+        <section class="step-section" aria-labelledby="heading-inputs">
+          <div class="step-header">
+            <div>
+              <h2 id="heading-inputs" class="step-title" data-i18n="inputs.heading"></h2>
+              <p class="step-subtitle" data-i18n="inputs.subheading"></p>
+            </div>
+          </div>
+
+          <div class="panel">
+            <form id="calculator-form" class="calc-form" novalidate>
+              <fieldset class="base-fieldset">
+                <legend class="base-legend" data-i18n="inputs.baseLegend"></legend>
+                <div class="base-options">
+                  <label class="base-option" for="base-a">
+                    <input type="radio" id="base-a" name="base" value="A" checked />
+                    <span class="base-option-text">
+                      <span class="base-option-title" data-i18n="bases.A.title"></span>
+                      <span class="base-option-formula" data-i18n="bases.A.formula"></span>
+                    </span>
+                  </label>
+                  <label class="base-option" for="base-b">
+                    <input type="radio" id="base-b" name="base" value="B" />
+                    <span class="base-option-text">
+                      <span class="base-option-title" data-i18n="bases.B.title"></span>
+                      <span class="base-option-formula" data-i18n="bases.B.formula"></span>
+                    </span>
+                  </label>
+                  <label class="base-option" for="base-c">
+                    <input type="radio" id="base-c" name="base" value="C" />
+                    <span class="base-option-text">
+                      <span class="base-option-title" data-i18n="bases.C.title"></span>
+                      <span class="base-option-formula" data-i18n="bases.C.formula"></span>
+                    </span>
+                  </label>
+                </div>
+              </fieldset>
+
+              <div class="calc-grid">
+                <div class="field">
+                  <label for="direct-costs" data-i18n="inputs.directCostsLabel"></label>
+                  <input
+                    id="direct-costs"
+                    name="directCosts"
+                    type="text"
+                    inputmode="decimal"
+                    dir="auto"
+                    autocomplete="off"
+                    required
+                    aria-describedby="direct-costs-hint"
+                  />
+                  <p id="direct-costs-hint" class="field-hint" data-i18n="inputs.directCostsHint"></p>
+                </div>
+
+                <div class="field">
+                  <label for="rate-pct" data-i18n="inputs.rateLabel"></label>
+                  <input
+                    id="rate-pct"
+                    name="ratePct"
+                    type="text"
+                    inputmode="decimal"
+                    dir="auto"
+                    autocomplete="off"
+                    required
+                    aria-describedby="rate-pct-hint"
+                  />
+                  <p id="rate-pct-hint" class="field-hint" data-i18n="inputs.rateHint"></p>
+                </div>
+
+                <div class="field is-disabled" id="excluded-costs-field">
+                  <label for="excluded-costs" data-i18n="inputs.excludedCostsLabel"></label>
+                  <input
+                    id="excluded-costs"
+                    name="excludedCosts"
+                    type="text"
+                    inputmode="decimal"
+                    dir="auto"
+                    autocomplete="off"
+                    disabled
+                    aria-describedby="excluded-costs-hint"
+                  />
+                  <p id="excluded-costs-hint" class="field-hint" data-i18n="inputs.excludedCostsHint"></p>
+                </div>
+
+                <div class="field">
+                  <label for="grant-ceiling" data-i18n="inputs.grantCeilingLabel"></label>
+                  <input
+                    id="grant-ceiling"
+                    name="grantCeiling"
+                    type="text"
+                    inputmode="decimal"
+                    dir="auto"
+                    autocomplete="off"
+                    aria-describedby="grant-ceiling-hint"
+                  />
+                  <p id="grant-ceiling-hint" class="field-hint" data-i18n="inputs.grantCeilingHint"></p>
+                </div>
+
+                <div class="field">
+                  <label for="charged-overhead" data-i18n="inputs.chargedOverheadLabel"></label>
+                  <input
+                    id="charged-overhead"
+                    name="chargedOverhead"
+                    type="text"
+                    inputmode="decimal"
+                    dir="auto"
+                    autocomplete="off"
+                    aria-describedby="charged-overhead-hint"
+                  />
+                  <p id="charged-overhead-hint" class="field-hint" data-i18n="inputs.chargedOverheadHint"></p>
+                </div>
+              </div>
+
+              <div id="calc-error" class="alert-error" role="alert" hidden></div>
+
+              <div class="calc-actions">
+                <button type="submit" id="calculate-btn" class="btn btn-primary" data-i18n="inputs.calculateButton"></button>
+                <button type="button" id="reset-btn" class="btn btn-ghost" data-i18n="inputs.resetButton"></button>
+              </div>
+            </form>
+          </div>
+        </section>
+
+        <section class="step-section" id="results-section" aria-labelledby="heading-results" aria-live="polite" hidden>
+          <div class="step-header">
+            <div>
+              <h2 id="heading-results" class="step-title" data-i18n="results.heading"></h2>
+              <p id="results-basis-note" class="calc-basis-note"></p>
+            </div>
+          </div>
+
+          <div class="calc-results-grid">
+            <div class="snapshot-item">
+              <span class="snapshot-label" data-i18n="results.allowedOverheadLabel"></span>
+              <span class="snapshot-value calc-number" id="res-allowed-overhead">—</span>
+              <span class="snapshot-sub" id="res-allowed-sub"></span>
+            </div>
+
+            <div class="snapshot-item">
+              <span class="snapshot-label" data-i18n="results.totalBudgetLabel"></span>
+              <span class="snapshot-value calc-number" id="res-total-budget">—</span>
+              <span class="snapshot-sub" id="res-total-sub"></span>
+            </div>
+
+            <div class="snapshot-item">
+              <span class="snapshot-label" data-i18n="results.chargedDiffLabel"></span>
+              <span class="snapshot-value calc-number" id="res-charged-diff">—</span>
+              <span class="snapshot-sub" id="res-charged-sub"></span>
+            </div>
+
+            <div class="snapshot-item">
+              <span class="snapshot-label" data-i18n="results.maxDirectLabel"></span>
+              <span class="snapshot-value calc-number" id="res-max-direct">—</span>
+              <span class="snapshot-sub" id="res-max-direct-sub"></span>
+            </div>
+          </div>
+        </section>
+
+        <div class="disclaimer-banner" role="note">
+          <p data-i18n="disclaimer.title"></p>
+          <p class="tolerance-note" data-i18n="disclaimer.detail"></p>
+        </div>
+
+        <div class="starter-pack-cta">
+          <a
+            id="starter-pack-link"
+            class="btn btn-starter-pack"
+            href="https://moalsarafandi.gumroad.com/l/ngo-finance"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-i18n="app.starterPackButton"
+          ></a>
+        </div>
+      </main>
+
+      <footer class="site-footer">
+        <p data-i18n="app.footerNote"></p>
+      </footer>
+    </div>
+  </body>
+</html>

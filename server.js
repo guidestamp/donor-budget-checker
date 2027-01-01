@@ -124,7 +124,9 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  const relativePath = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+  const cleanPath = pathname.replace(/^\/+/, '');
+  const relativePath =
+    cleanPath === '' || cleanPath.endsWith('/') ? `${cleanPath}index.html` : cleanPath;
   const resolved = path.resolve(publicDir, relativePath);
 
   if (resolved !== publicDir && !resolved.startsWith(publicDir + path.sep)) {
