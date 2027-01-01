@@ -23,12 +23,12 @@ const EXPLICIT_GRAND_TOTAL_PATTERNS = [
 ];
 
 const GRAND_TOTAL_3A_AR_PATTERN = new RegExp(
-  `^(?:اجمالي\\s+عام|مجموع\\s+كلي)${ARABIC_NON_LETTER_AFTER}`
+  `^(?:اجمالي\\s+(?:عام|كلي)|مجموع\\s+(?:كلي|عام))${ARABIC_NON_LETTER_AFTER}`
 );
 
 const EXPLICIT_GRAND_TOTAL_AR_PATTERNS = [
-  new RegExp(`^اجمالي\\s+عام${ARABIC_NON_LETTER_AFTER}`),
-  new RegExp(`^مجموع\\s+كلي${ARABIC_NON_LETTER_AFTER}`),
+  new RegExp(`^اجمالي\\s+(?:عام|كلي)${ARABIC_NON_LETTER_AFTER}`),
+  new RegExp(`^مجموع\\s+(?:كلي|عام)${ARABIC_NON_LETTER_AFTER}`),
   new RegExp(`^اجمالي\\s+موازنه${ARABIC_NON_LETTER_AFTER}`),
   new RegExp(
     `^ت?كلفه\\s+(?:اجماليه|كليه)(?:\\s+(?:للمشروع|للموازنه|للميزانيه|للمنحه))?\\s*(?:\\([^)]*\\))?\\s*:?$`
@@ -823,6 +823,80 @@ export function runBudgetChecks({
         };
       };
 
+      const isSectionTotalBeforeGrand3b = (idx) => {
+        const e = allEntries[idx];
+        if (
+          e.isHeading ||
+          e.hasMathInputs ||
+          e.statedTotal === null ||
+          e.lineType === 'overhead' ||
+          e.isExplicitGrandTotal
+        ) {
+          return false;
+        }
+        if (e.code) {
+          const prefix = `${e.code.toLowerCase()}.`;
+          if (
+            allEntries.some(
+              (other, j) => j !== idx && other.code.toLowerCase().startsWith(prefix)
+            )
+          ) {
+            return true;
+          }
+        }
+        if (isSubtotalLabelText(e.strippedTextCells)) {
+          return true;
+        }
+        if (!candidateSet.has(idx) && matchesQuantifiedSectionSum(allEntries, idx)) {
+          return true;
+        }
+        return false;
+      };
+
+      let firstSectionIdxInAll = -1;
+      let firstLineIdxInAll = -1;
+      for (let i = 0; i < allEntries.length; i += 1) {
+        const e = allEntries[i];
+        if (e.isHeading || e.isExplicitGrandTotal) {
+          continue;
+        }
+        if (isSectionTotalBeforeGrand3b(i)) {
+          if (firstSectionIdxInAll === -1) {
+            firstSectionIdxInAll = i;
+          }
+        } else if (e.statedTotal !== null || e.hasMathInputs) {
+          if (firstLineIdxInAll === -1) {
+            firstLineIdxInAll = i;
+          }
+        }
+      }
+      const sectionTotalsAboveInAll =
+        firstSectionIdxInAll !== -1 &&
+        (firstLineIdxInAll === -1 || firstSectionIdxInAll < firstLineIdxInAll);
+
+      const collectFollowingSectionLinesInAll = (startIdx) => {
+        const group = [];
+        for (let j = startIdx + 1; j < allEntries.length; j += 1) {
+          const next = allEntries[j];
+          if (next.isHeading) {
+            continue;
+          }
+          if (
+            next.lineType === 'overhead' ||
+            next.isExplicitGrandTotal ||
+            next.isBareTotal ||
+            candidateSet.has(j) ||
+            isDefiniteSubtotalInAll(j)
+          ) {
+            break;
+          }
+          if (next.statedTotal !== null) {
+            group.push(next);
+          }
+        }
+        return group;
+      };
+
       let chosenIdx = candidateIndices[candidateIndices.length - 1];
       const lastWhole = wholeBudgetForCandidate(chosenIdx);
       if (
@@ -831,6 +905,15 @@ export function runBudgetChecks({
       ) {
         for (let m = candidateIndices.length - 2; m >= 0; m -= 1) {
           const earlierIdx = candidateIndices[m];
+          const earlierEntry = allEntries[earlierIdx];
+          if (
+            sectionTotalsAboveInAll &&
+            !earlierEntry.isExplicitGrandTotal &&
+            !earlierEntry.isBareTotal &&
+            collectFollowingSectionLinesInAll(earlierIdx).length > 0
+          ) {
+            continue;
+          }
           const earlierWhole = wholeBudgetForCandidate(earlierIdx);
           const hasLinesBefore = allEntries
             .slice(0, earlierIdx)
@@ -855,6 +938,13 @@ export function runBudgetChecks({
       const chosenWhole = wholeBudgetForCandidate(chosenIdx);
       const above = sumLinesDirectlyAbove(chosenIdx);
       if (
+        sectionTotalsAboveInAll &&
+        !chosenEntry.isExplicitGrandTotal &&
+        !chosenEntry.isBareTotal &&
+        collectFollowingSectionLinesInAll(chosenIdx).length > 0
+      ) {
+        chosenEntry.markedSectionSubtotalBy3b = true;
+      } else if (
         above.count > 0 &&
         Math.abs(chosenEntry.statedTotal - above.sum) + EPS <
           Math.abs(chosenEntry.statedTotal - chosenWhole)
@@ -1138,6 +1228,12 @@ export function runBudgetChecks({
   }
 
   // Fix 1, 2 & 3: Validate section subtotal rows (code_prefix, bare_total, section_under, and label).
+  const firstSubtotalIdx = subtotalEntries.length > 0 ? subtotalEntries[0].idx : -1;
+  const firstBudgetLineIdx = entries.findIndex((e) => !e.isHeading && !e.isSubtotal);
+  const sectionTotalsAboveLines =
+    firstSubtotalIdx !== -1 &&
+    (firstBudgetLineIdx === -1 || firstSubtotalIdx < firstBudgetLineIdx);
+
   const firstSectionUnderIdx = subtotalEntries.find(
     ({ entry }) => entry.subtotalKind === 'section_under'
   )?.idx ?? -1;
@@ -1184,6 +1280,39 @@ export function runBudgetChecks({
       }
     } else {
       sectionLines = findSectionLinesForLabelSubtotal(sub, entries, idx, lines);
+    }
+    // Totals above their lines: only rows found by their label, never by code or a bare "Total".
+    if (
+      sectionTotalsAboveLines &&
+      (sub.subtotalKind === 'label' || sub.subtotalKind === 'section_under')
+    ) {
+      const statedSum = (group) => round2(group.reduce((s, l) => s + (l.statedTotal ?? 0), 0));
+      const matches = (group) =>
+        group.length > 0 && Math.abs(sub.statedTotal - statedSum(group)) < TOLERANCE - EPS;
+      const following = [];
+      for (let j = idx + 1; j < entries.length; j += 1) {
+        const next = entries[j];
+        if (
+          next.isSubtotal ||
+          next.lineType === 'overhead' ||
+          (grandTotalRow && next.excelRow > grandTotalRow.excelRow)
+        ) {
+          break;
+        }
+        if (!next.isHeading) {
+          following.push(next);
+        }
+      }
+      if (
+        matches(sectionLines) ||
+        matches(lines.filter((l) => l.lineType !== 'overhead')) ||
+        (following.length === 0 && Math.abs(sub.statedTotal) < TOLERANCE)
+      ) {
+        continue;
+      }
+      if (following.length > 0) {
+        sectionLines = following;
+      }
     }
     if (sectionLines.length === 0) {
       continue;
