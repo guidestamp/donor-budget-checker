@@ -14,7 +14,21 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BASE_URL = 'https://donor-budget-checker.pages.dev/';
 const CALC_URL = `${BASE_URL}indirect-costs/`;
-const PREVIEW_IMAGE_URL = `${BASE_URL}preview.png`;
+const CALC_PREVIEW_IMAGE_URL = `${CALC_URL}preview.png`;
+const EXPECTED_CALC_SOCIAL_TITLE = 'Free indirect cost calculator for NGO grants';
+const EXPECTED_CALC_IMAGE_ALT =
+  'Indirect Cost Calculator — How much overhead can your grant pay? (English and Arabic)';
+
+function parseTagAttributes(attrsText) {
+  const attrs = {};
+  const attrRegex = /([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
+  let attrMatch;
+  while ((attrMatch = attrRegex.exec(attrsText)) !== null) {
+    const key = attrMatch[1].toLowerCase();
+    attrs[key] = attrMatch[2] ?? attrMatch[3] ?? attrMatch[4] ?? '';
+  }
+  return attrs;
+}
 
 function parseHeadMetaTags(html) {
   const headMatch = html.match(/<head\b[^>]*>([\s\S]*?)<\/head>/i);
@@ -27,13 +41,7 @@ function parseHeadMetaTags(html) {
   const metaRegex = /<meta\b([\s\S]*?)\/?>/gi;
   let match;
   while ((match = metaRegex.exec(head)) !== null) {
-    const attrs = {};
-    const attrRegex = /([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
-    let attrMatch;
-    while ((attrMatch = attrRegex.exec(match[1])) !== null) {
-      const key = attrMatch[1].toLowerCase();
-      attrs[key] = attrMatch[2] ?? attrMatch[3] ?? attrMatch[4] ?? '';
-    }
+    const attrs = parseTagAttributes(match[1]);
     if (attrs.property && 'content' in attrs) {
       byProperty.set(attrs.property.toLowerCase(), attrs.content);
     }
@@ -42,8 +50,21 @@ function parseHeadMetaTags(html) {
     }
   }
 
+  const canonicalLinks = [];
+  const linkRegex = /<link\b([\s\S]*?)\/?>/gi;
+  while ((match = linkRegex.exec(head)) !== null) {
+    const attrs = parseTagAttributes(match[1]);
+    if (
+      typeof attrs.rel === 'string' &&
+      attrs.rel.toLowerCase().split(/\s+/).includes('canonical') &&
+      'href' in attrs
+    ) {
+      canonicalLinks.push(attrs.href);
+    }
+  }
+
   const titleMatch = head.match(/<title>([\s\S]*?)<\/title>/i);
-  return { byProperty, byName, title: titleMatch ? titleMatch[1].trim() : '' };
+  return { byProperty, byName, canonicalLinks, title: titleMatch ? titleMatch[1].trim() : '' };
 }
 
 function extractTokens(str) {
@@ -306,18 +327,21 @@ describe('Indirect cost calculator page, links, i18n, and metadata', () => {
     assert.notEqual(calcHead.title, mainHead.title);
 
     assert.equal(calcHead.byProperty.get('og:type'), 'website');
-    assert.equal(calcHead.byProperty.get('og:title'), calcHead.title);
+    assert.equal(calcHead.byProperty.get('og:title'), EXPECTED_CALC_SOCIAL_TITLE);
     assert.ok(calcHead.byProperty.get('og:description').length > 0);
     assert.equal(calcHead.byProperty.get('og:url'), CALC_URL);
-    assert.equal(calcHead.byProperty.get('og:image'), PREVIEW_IMAGE_URL);
+    assert.equal(calcHead.byProperty.get('og:image'), CALC_PREVIEW_IMAGE_URL);
     assert.equal(calcHead.byProperty.get('og:image:width'), '1200');
     assert.equal(calcHead.byProperty.get('og:image:height'), '630');
-    assert.ok(calcHead.byProperty.get('og:image:alt').trim().length > 0);
+    assert.equal(calcHead.byProperty.get('og:image:alt'), EXPECTED_CALC_IMAGE_ALT);
 
     assert.equal(calcHead.byName.get('twitter:card'), 'summary_large_image');
-    assert.equal(calcHead.byName.get('twitter:title'), calcHead.title);
+    assert.equal(calcHead.byName.get('twitter:title'), EXPECTED_CALC_SOCIAL_TITLE);
     assert.ok(calcHead.byName.get('twitter:description').length > 0);
-    assert.equal(calcHead.byName.get('twitter:image'), PREVIEW_IMAGE_URL);
+    assert.equal(calcHead.byName.get('twitter:image'), CALC_PREVIEW_IMAGE_URL);
+
+    assert.deepEqual(mainHead.canonicalLinks, [BASE_URL]);
+    assert.deepEqual(calcHead.canonicalLinks, [CALC_URL]);
 
     // Cross-links between both pages.
     assert.match(mainHtml, /href="\.\/indirect-costs\/"/);
