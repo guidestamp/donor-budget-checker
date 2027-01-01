@@ -1246,21 +1246,7 @@ export function runBudgetChecks({
       continue;
     }
     let sectionLines = [];
-    if (sectionTotalsAboveLines) {
-      for (let j = idx + 1; j < entries.length; j += 1) {
-        const next = entries[j];
-        if (
-          next.isSubtotal ||
-          next.lineType === 'overhead' ||
-          (grandTotalRow && next.excelRow > grandTotalRow.excelRow)
-        ) {
-          break;
-        }
-        if (!next.isHeading) {
-          sectionLines.push(next);
-        }
-      }
-    } else if (sub.subtotalKind === 'code_prefix') {
+    if (sub.subtotalKind === 'code_prefix') {
       const prefix = `${sub.code.toLowerCase()}.`;
       sectionLines = lines.filter((l) => l.code.toLowerCase().startsWith(prefix));
     } else if (sub.subtotalKind === 'bare_total') {
@@ -1294,6 +1280,39 @@ export function runBudgetChecks({
       }
     } else {
       sectionLines = findSectionLinesForLabelSubtotal(sub, entries, idx, lines);
+    }
+    // Totals above their lines: only rows found by their label, never by code or a bare "Total".
+    if (
+      sectionTotalsAboveLines &&
+      (sub.subtotalKind === 'label' || sub.subtotalKind === 'section_under')
+    ) {
+      const statedSum = (group) => round2(group.reduce((s, l) => s + (l.statedTotal ?? 0), 0));
+      const matches = (group) =>
+        group.length > 0 && Math.abs(sub.statedTotal - statedSum(group)) < TOLERANCE - EPS;
+      const following = [];
+      for (let j = idx + 1; j < entries.length; j += 1) {
+        const next = entries[j];
+        if (
+          next.isSubtotal ||
+          next.lineType === 'overhead' ||
+          (grandTotalRow && next.excelRow > grandTotalRow.excelRow)
+        ) {
+          break;
+        }
+        if (!next.isHeading) {
+          following.push(next);
+        }
+      }
+      if (
+        matches(sectionLines) ||
+        matches(lines.filter((l) => l.lineType !== 'overhead')) ||
+        (following.length === 0 && Math.abs(sub.statedTotal) < TOLERANCE)
+      ) {
+        continue;
+      }
+      if (following.length > 0) {
+        sectionLines = following;
+      }
     }
     if (sectionLines.length === 0) {
       continue;

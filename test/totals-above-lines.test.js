@@ -202,4 +202,51 @@ describe('Section totals above their lines', () => {
     assert.equal(badResult.findings[0].stated, 3500);
     assert.match(badResult.findings[0].summary, /Total Personnel/);
   });
+
+  it('7. Nested code prefixes with totals above their lines: no findings', () => {
+    const rows = [
+      ['Code', 'Description', 'Amount'],
+      ['1', 'Personnel', 3000],
+      ['1.1', 'Driver', 500],
+      ['1.2', 'Local staff', 2500],
+      ['1.2.1', 'Officer', 1500],
+      ['1.2.2', 'Clerk', 1000],
+      ['2', 'Travel', 600],
+      ['2.1', 'Flights', 400],
+      ['2.2', 'Taxi', 200],
+      ['', 'Grand total', 3600],
+    ];
+    const result = runFromMatrix(rows, {
+      currency: 'USD',
+      grantCeiling: 50000,
+      overheadLimitPct: '',
+    });
+    assert.equal(result.findings.length, 0);
+    assert.equal(result.summary.recalcDirect, 3600);
+    assert.equal(result.summary.statedGrandTotal, 3600);
+  });
+
+  it('8. Empty zero section Total Equipment 0 among totals above their lines: no findings', () => {
+    const rows = [
+      ['Description', 'Amount'],
+      ['Total Personnel', 3000],
+      ['Officer', 2000],
+      ['Guard', 1000],
+      ['Total Travel', 600],
+      ['Flights', 400],
+      ['Taxi', 200],
+      ['Total Equipment', 0],
+      ['Total Other', 100],
+      ['Bank fees', 100],
+      ['Grand total', 3700],
+    ];
+    const result = runFromMatrix(rows, {
+      currency: 'USD',
+      grantCeiling: 50000,
+      overheadLimitPct: '',
+    });
+    assert.equal(result.findings.length, 0);
+    assert.equal(result.summary.recalcDirect, 3700);
+    assert.equal(result.summary.statedGrandTotal, 3700);
+  });
 });
