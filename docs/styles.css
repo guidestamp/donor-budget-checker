@@ -1213,3 +1213,55 @@ body {
   align-self: flex-start;
 }
 
+/* Small-screen adjustments (screens wider than 500px stay unchanged) */
+@media (max-width: 500px) {
+  .site-header {
+    padding-inline: 0.75rem;
+  }
+
+  .main-content {
+    padding-inline: 0.75rem;
+  }
+
+  .panel {
+    padding: 0.85rem;
+  }
+
+  .lang-btn {
+    min-height: 44px;
+    padding: 0.45rem 0.85rem;
+  }
+
+  .site-nav-link {
+    min-block-size: 44px;
+    max-width: 100%;
+    overflow-wrap: break-word;
+  }
+
+  .field select {
+    min-height: 46px;
+    padding-inline: 0.5rem;
+    font-size: 0.75rem;
+    text-overflow: ellipsis;
+  }
+
+  .snapshot-bar {
+    grid-template-columns: 1fr;
+  }
+
+  .finding-amount {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .finding-row-tag,
+  .finding-check-label,
+  .base-option-text,
+  .disclaimer-banner,
+  .privacy-note {
+    max-width: 100%;
+    overflow-wrap: break-word;
+  }
+}
+
+
