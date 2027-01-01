@@ -2,7 +2,7 @@
 
 A small, single-page, phone-friendly web app that helps NGO finance staff catch common mistakes in a grant budget before sending it to a donor.
 
-**Live site:** https://guidestamp.github.io/donor-budget-checker/
+**Live site:** https://donor-budget-checker.pages.dev/
 
 ## Privacy & Principles
 - Runs **100% in the visitor's browser**. Budget files are never uploaded, stored, or logged.
@@ -25,8 +25,8 @@ A small, single-page, phone-friendly web app that helps NGO finance staff catch 
 
 Differences under `1` currency unit are ignored. Blank rows, subtotal rows, merged text cells, commas in numbers, and missing values are handled safely.
 
-## Adding Arabic Later
-All user-facing text lives in one file: `docs/js/i18n/en.js` (including `dir: 'ltr'` and `lang: 'en'`). Add an Arabic counterpart (`ar.js` with `dir: 'rtl'` and `lang: 'ar'`) to localize the entire app.
+## Languages
+The page works in English and Arabic, with the texts in `docs/js/i18n/en.js` and `docs/js/i18n/ar.js`.
 
 ## Running Locally & Testing
 ```bash
