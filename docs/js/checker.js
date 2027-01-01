@@ -677,6 +677,14 @@ export function runBudgetChecks({
     });
   }
 
+  const isGrandTotalLabelRow = (entry) =>
+    entry.statedTotal !== null &&
+    !entry.hasMathInputs &&
+    (entry.strippedTextCells.some((txt) => isGrandTotal3aText(txt)) ||
+      isGrandTotal3aText(entry.primaryLabel) ||
+      entry.isExplicitGrandTotal ||
+      entry.isBareTotal);
+
   // Fix 3: Find grand total in order (3a -> 3b -> 3c).
   let grandTotalIdx = -1;
 
@@ -689,6 +697,20 @@ export function runBudgetChecks({
     ) {
       grandTotalIdx = i;
       break;
+    }
+  }
+
+  // Rule 1: A grand total row before every budget line with no other grand total following.
+  if (grandTotalIdx === -1) {
+    const firstNonHeadingIdx = allEntries.findIndex(
+      (e) => !e.isHeading && (e.statedTotal !== null || e.hasMathInputs)
+    );
+    if (
+      firstNonHeadingIdx !== -1 &&
+      isGrandTotalLabelRow(allEntries[firstNonHeadingIdx]) &&
+      !allEntries.slice(firstNonHeadingIdx + 1).some((e) => isGrandTotalLabelRow(e))
+    ) {
+      grandTotalIdx = firstNonHeadingIdx;
     }
   }
 
@@ -974,6 +996,14 @@ export function runBudgetChecks({
     }
   }
 
+  const grandTotalOnTop =
+    grandTotalIdx !== -1 &&
+    isGrandTotalLabelRow(allEntries[grandTotalIdx]) &&
+    !allEntries
+      .slice(0, grandTotalIdx)
+      .some((e) => !e.isHeading && (e.statedTotal !== null || e.hasMathInputs)) &&
+    !allEntries.slice(grandTotalIdx + 1).some((e) => isGrandTotalLabelRow(e));
+
   let grandTotalRow = null;
   const skippedRowsBelowGrandTotal = [];
   const entries = [];
@@ -994,6 +1024,7 @@ export function runBudgetChecks({
     // Fix 4: Rows below the grand total with no math inputs and not overhead are not budget lines.
     if (
       grandTotalIdx !== -1 &&
+      !grandTotalOnTop &&
       i > grandTotalIdx &&
       !item.hasMathInputs &&
       item.lineType !== 'overhead'
@@ -1295,7 +1326,7 @@ export function runBudgetChecks({
         if (
           next.isSubtotal ||
           next.lineType === 'overhead' ||
-          (grandTotalRow && next.excelRow > grandTotalRow.excelRow)
+          (!grandTotalOnTop && grandTotalRow && next.excelRow > grandTotalRow.excelRow)
         ) {
           break;
         }
